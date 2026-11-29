@@ -1,13 +1,19 @@
-<#
+﻿<#
 .SYNOPSIS
-  9단계: 실행기(start-agent.cmd) + 로그온 시 자동 시작(작업 스케줄러, 관리자 권한 불필요)
-  + 데스크톱 바로가기. 권한 모드는 기본값 유지 — --dangerously-skip-permissions 사용 안 함.
-  권한 요청은 텔레그램 플러그인이 승인 버튼으로 중계한다.
+  9단계: 실행기(start-agent.cmd) + 로그온 시 자동 시작(시작프로그램 바로가기, 관리자 권한
+  불필요) + 데스크톱 바로가기. 권한 모드는 기본값 유지 — --dangerously-skip-permissions
+  사용 안 함. 권한 요청은 텔레그램 플러그인이 승인 버튼으로 중계한다.
 
-  참고: 계획서/플러그인 README 는 `claude --channels plugin:telegram@...` 를 쓰라고
-  하지만, 이 PC에 설치된 claude 2.1.332 의 `claude --help` 전역 옵션 목록에는
-  `--channels` 가 보이지 않는다(--remote-control 은 있음). 플러그인 공식 문서가 더
-  권위있는 출처라 그대로 쓰되, 실제 설치 테스트 때 버전 확인 필요(README 참고).
+  (4-1 수정: 실행기를 에이전트가 쓸 수 있는 작업 폴더 밖 — %LOCALAPPDATA%\AgentStarterKit —
+  에 두고, claude 를 PATH 검색이 아니라 설치 시점에 찾은 절대 경로로 호출한다. 그래야
+  작업 폴더 안에 같은 이름의 가짜 claude.cmd 를 만들어도(= cmd.exe 는 현재 폴더를 PATH
+  보다 먼저 봄) 그걸 실행하지 않는다.
+   4-2 수정: 작업 스케줄러(관리자 권한 없이 AtLogOn 트리거 등록이 거부될 수 있고, 실패해도
+  스크립트가 안 멈춰 "등록 완료"로 잘못 기록되는 문제) 대신 시작프로그램 폴더 바로가기를
+  쓴다 — 더 간단하고 관리자 권한이 전혀 필요 없다. 이걸로 4-3(72시간 제한)·4-4(공백 경로
+  인용) 문제도 같이 없어진다(작업 스케줄러 자체를 안 쓰므로).
+   4-5 수정: 작업 폴더는 바탕화면이 아니라 홈 바로 밑(08 참고, OneDrive 백업 회피) —
+  바탕화면에는 바로가기만 둔다.)
 #>
 param(
     [string]$AskHome,
@@ -17,57 +23,70 @@ param(
 . "$PSScriptRoot\_common.ps1"
 
 if (-not $AskHome) { $AskHome = Get-AskHome }
-$workspace = Join-Path $AskHome 'Desktop\내-에이전트'
-$launcherPath = Join-Path $workspace 'start-agent.cmd'
-$desktopShortcut = Join-Path $AskHome 'Desktop\내 에이전트 시작.lnk'
-$TASK_NAME = 'AgentStarterKitV2-AutoStart'
+$workspace = Join-Path $AskHome '내-에이전트'
+$launcherDir = Join-Path (Get-AskLocalAppData -AskHome $AskHome) 'AgentStarterKit'
+$launcherPath = Join-Path $launcherDir 'start-agent.cmd'
+$startupFolder = Get-AskStartupFolder -AskHome $AskHome
+$startupShortcut = Join-Path $startupFolder '내 에이전트 시작.lnk'
+$desktopFolder = Get-AskDesktop -AskHome $AskHome
+$desktopShortcut = Join-Path $desktopFolder '내 에이전트 시작.lnk'
 
+# 텔레그램 채널 + 리모트 컨트롤을 켠 채로 세션 시작. --channels 는 "채널(research
+# preview)" 기능 플래그로, claude --help 에는 안 보이지만(미리보기 기능이라 의도적으로
+# 숨김) 실제로 동작한다 — 이 PC 의 claude 2.1.332 로 직접 확인됨(7-8 — 이전엔 추측이었음).
 $CLAUDE_ARGS = '--channels plugin:telegram@claude-plugins-official --remote-control'
 
-function Test-AutoStartTaskExists {
-    try {
-        return [bool](Get-ScheduledTask -TaskName $TASK_NAME -ErrorAction SilentlyContinue)
-    } catch { return $false }
-}
-
 $launcherExists = Test-Path $launcherPath
-$taskExists = Test-AutoStartTaskExists
-$shortcutExists = Test-Path $desktopShortcut
+$startupExists = Test-Path $startupShortcut
+$desktopExists = Test-Path $desktopShortcut
 
-if ($launcherExists -and $taskExists -and $shortcutExists) {
-    Write-StepLog -Message '실행기 + 자동 시작 + 바로가기 이미 준비됨 — 건너뜀' -DryRun:$DryRun
+if ($launcherExists -and $startupExists -and $desktopExists) {
+    Write-StepLog -Message '실행기 + 자동 시작(시작프로그램) + 바로가기 이미 준비됨 — 건너뜀' -DryRun:$DryRun
     exit 0
 }
 
 if ($DryRun) {
-    if (-not $launcherExists) { Write-StepLog -Message "실행 예정: $launcherPath 생성" -DryRun }
-    if (-not $taskExists) { Write-StepLog -Message "실행 예정: 작업 스케줄러 등록 '$TASK_NAME' (로그온 시, 관리자 권한 불필요)" -DryRun }
-    if (-not $shortcutExists) { Write-StepLog -Message "실행 예정: 데스크톱 바로가기 생성 ($desktopShortcut)" -DryRun }
+    if (-not $launcherExists) { Write-StepLog -Message "실행 예정: $launcherPath 생성 (작업 폴더 밖, claude 절대 경로)" -DryRun }
+    if (-not $startupExists) { Write-StepLog -Message "실행 예정: 시작프로그램 바로가기 생성 ($startupShortcut) — 관리자 권한 불필요" -DryRun }
+    if (-not $desktopExists) { Write-StepLog -Message "실행 예정: 데스크톱 바로가기 생성 ($desktopShortcut)" -DryRun }
     exit 0
 }
 
 New-Item -ItemType Directory -Force -Path $workspace | Out-Null
+New-Item -ItemType Directory -Force -Path $launcherDir | Out-Null
 
 if (-not $launcherExists) {
-    $cmdContent = @"
-@echo off
-cd /d "%~dp0"
-claude $CLAUDE_ARGS
-"@
-    Set-Content -Path $launcherPath -Value $cmdContent -Encoding ascii
-    Write-StepLog -Message "실행기 생성: $launcherPath"
+    $claudeCmd = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $claudeCmd) {
+        Write-Error 'claude 명령을 찾을 수 없음 — 3단계(Claude Code 설치)가 끝났는지, PATH 가 갱신됐는지 확인하세요'
+        exit 1
+    }
+    $claudeExe = $claudeCmd.Source
+    $cmdLines = @(
+        '@echo off'
+        'chcp 65001 >nul'
+        "cd /d ""$workspace"""
+        """$claudeExe"" $CLAUDE_ARGS"
+        'if errorlevel 1 pause'
+    )
+    # 한글 경로/문구가 들어가므로 BOM 없는 UTF-8 + chcp 65001 조합으로 저장(4-1 수정).
+    Set-Utf8NoBomFile -Path $launcherPath -Content (($cmdLines -join "`r`n") + "`r`n")
+    Write-StepLog -Message "실행기 생성: $launcherPath (작업 폴더 밖, claude 절대 경로 호출)"
 }
 
-if (-not $taskExists) {
-    $action = New-ScheduledTaskAction -Execute $launcherPath -WorkingDirectory $workspace
-    $trigger = New-ScheduledTaskTrigger -AtLogOn
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName $TASK_NAME -Action $action -Trigger $trigger `
-        -Settings $settings -RunLevel Limited -Description '에이전트 스타터팩 v2 — 로그온 시 자동 시작' | Out-Null
-    Write-StepLog -Message "작업 스케줄러 등록 완료: $TASK_NAME (관리자 권한 불필요)"
+if (-not $startupExists) {
+    New-Item -ItemType Directory -Force -Path $startupFolder | Out-Null
+    $wsh = New-Object -ComObject WScript.Shell
+    $shortcut = $wsh.CreateShortcut($startupShortcut)
+    $shortcut.TargetPath = $launcherPath
+    $shortcut.WorkingDirectory = $workspace
+    $shortcut.Description = '에이전트 스타터팩 v2 — 로그온 시 자동 시작'
+    $shortcut.Save()
+    Write-StepLog -Message "시작프로그램 등록 완료(관리자 권한 불필요): $startupShortcut"
 }
 
-if (-not $shortcutExists) {
+if (-not $desktopExists) {
+    New-Item -ItemType Directory -Force -Path $desktopFolder | Out-Null
     $wsh = New-Object -ComObject WScript.Shell
     $shortcut = $wsh.CreateShortcut($desktopShortcut)
     $shortcut.TargetPath = $launcherPath
@@ -78,3 +97,4 @@ if (-not $shortcutExists) {
 }
 
 Write-StepLog -Message '실행기 + 자동 시작 + 바로가기 준비 완료'
+exit 0

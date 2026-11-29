@@ -1,11 +1,11 @@
-<#
+﻿<#
 .SYNOPSIS
   에이전트 스타터팩 v2 — 초보자용 설치 마법사(WinForms). installer/steps/ 와
   installer/install.ps1 을 그대로 호출만 한다 — 로직은 전부 PowerShell 단계
   스크립트에 있고 이 GUI 는 껍데기(ponytail: 새 의존성 없이 .NET WinForms 재사용).
 
   페이지: 시작 → 설치 진행(로그) → 클로드 로그인 → 텔레그램 봇 만들기 →
-         /start 보내기(자동 페어링) → 완료.
+         확인 코드 보내기(자동 페어링 + 등록 확인) → 완료.
 
   실행: powershell -NoProfile -ExecutionPolicy Bypass -File gui.ps1
 #>
@@ -21,7 +21,12 @@ $stepsDir = Join-Path $installerRoot 'steps'
 $installScript = Join-Path $installerRoot 'install.ps1'
 . (Join-Path $stepsDir '_common.ps1')
 
-$workspace = Join-Path (Get-AskHome) 'Desktop\내-에이전트'
+$workspace = Join-Path (Get-AskHome) '내-에이전트'
+$launcherPath = Join-Path (Join-Path (Get-AskLocalAppData) 'AgentStarterKit') 'start-agent.cmd'
+
+# ---------- 7-1 수정: 종료코드 판정 로직을 함수로 빼서 창 없이도 테스트할 수 있게 ----------
+# (Get-AskExitCodeFromLines 는 installer/steps/_common.ps1 에 있음 — tests/common.Tests.ps1 에서
+# 직접 단위 테스트됨)
 
 # ---------- 공용: 폼 ----------
 $form = New-Object System.Windows.Forms.Form
@@ -57,6 +62,12 @@ function Show-Page {
 
 # ---------- 백그라운드 작업 공용 폴러 ----------
 # Start-Job 으로 돌리고 Timer 로 새 줄만 textbox 에 붙인다(폼이 멈추지 않게).
+# ##ASK_EXIT=<n> 마커 줄은 화면에 보이지 않게 걸러내고 OnDone 에 종료코드로 넘긴다
+# (7-1 수정: Job.State 는 자식 powershell 이 실패해도 'Completed' 라서 그것만으론
+#  성공 여부를 알 수 없다).
+# $seen 은 클로저가 아니라 해시테이블로 들고 다닌다(7-5 수정: GetNewClosure 가 캡처한
+# 지역변수 갱신이 매 Tick 마다 반영되는지 이 PC에서 확실히 검증하지 못했으므로, 참조형에
+# 담아 모호함을 없앤다).
 function Start-Poller {
     param(
         [System.Management.Automation.Job]$Job,
@@ -64,24 +75,27 @@ function Start-Poller {
         [scriptblock]$OnLine,
         [scriptblock]$OnDone
     )
-    $seen = 0
+    $state = @{ seen = 0; exitCode = $null }
     $timer = New-Object System.Windows.Forms.Timer
     $timer.Interval = 400
     $timer.Add_Tick({
         $lines = @(Receive-Job -Job $Job -Keep)
-        if ($lines.Count -gt $seen) {
-            $new = $lines[$seen..($lines.Count - 1)]
+        if ($lines.Count -gt $state.seen) {
+            $new = $lines[$state.seen..($lines.Count - 1)]
             foreach ($line in $new) {
                 $text = "$line"
+                if ($text -match '^##ASK_EXIT=') { continue }
                 if ($LogBox) { $LogBox.AppendText("$text`r`n") }
                 if ($OnLine) { & $OnLine $text }
             }
-            $seen = $lines.Count
+            $state.seen = $lines.Count
+            $code = Get-AskExitCodeFromLines -Lines $lines
+            if ($null -ne $code) { $state.exitCode = $code }
         }
         if ($Job.State -in @('Completed', 'Failed', 'Stopped')) {
             $timer.Stop()
             $timer.Dispose()
-            if ($OnDone) { & $OnDone $Job }
+            if ($OnDone) { & $OnDone $Job $state.exitCode }
         }
     }.GetNewClosure())
     $timer.Start()
@@ -100,8 +114,8 @@ API 키 없이, 지금 쓰는 클로드 계정으로 로그인만 하면 끝.
 이 설치기가 하는 일:
   1. Git, VS Code, Claude Code, Bun 설치 (이미 있으면 건너뜀)
   2. 클로드 로그인 (브라우저에서 본인 계정으로 — 비번은 설치기가 절대 안 받음)
-  3. 텔레그램 봇 만들기 + 연결
-  4. 자동 시작 등록
+  3. 텔레그램 봇 만들기 + 확인 코드로 연결
+  4. 자동 시작 등록 (시작프로그램 바로가기, 관리자 권한 불필요)
 
 중간에 창을 닫아도 다시 실행하면 이어서 진행됩니다.
 "@
@@ -137,12 +151,16 @@ $btnStart.Add_Click({
         param($script)
         & powershell -NoProfile -ExecutionPolicy Bypass -File $script -StepsOnly '01-git,02-vscode,03-claude-code,04-bun,07-telegram-plugin' 2>&1 |
             ForEach-Object { "$_" }
+        "##ASK_EXIT=$LASTEXITCODE"
     } -ArgumentList $installScript
     $script:currentTimer = Start-Poller -Job $job -LogBox $logBox -OnDone {
-        param($j)
-        $btnLogNext.Enabled = $true
-        if ($j.State -eq 'Failed') { $logBox.AppendText("`r`n[오류] 설치 중 문제가 생겼습니다. 위 로그를 확인하세요.`r`n") }
-        else { $logBox.AppendText("`r`n[완료] 기본 도구 준비됨.`r`n") }
+        param($j, $exitCode)
+        if ($exitCode -eq 0) {
+            $btnLogNext.Enabled = $true
+            $logBox.AppendText("`r`n[완료] 기본 도구 준비됨.`r`n")
+        } else {
+            $logBox.AppendText("`r`n[오류] 설치 중 문제가 생겼습니다 (종료코드 $exitCode). 위 로그를 확인한 뒤 창을 닫고 다시 실행하면 끝난 부분은 건너뛰고 이어서 진행됩니다.`r`n")
+        }
     }
 })
 
@@ -206,39 +224,40 @@ $btnCheckLogin.Add_Click({
     }
 })
 
-# ================= 페이지 4+5: 텔레그램 봇 만들기 / /start 보내기 =================
+# ================= 페이지 4+5: 텔레그램 봇 만들기 / 확인 코드 보내기 =================
 $pTelegram = New-Page -Key 'telegram'
 $lblTg = New-Object System.Windows.Forms.Label
 $lblTg.Location = New-Object System.Drawing.Point(0, 0)
-$lblTg.Size = New-Object System.Drawing.Size(580, 110)
+$lblTg.Size = New-Object System.Drawing.Size(580, 120)
 $lblTg.Text = @"
 1) 텔레그램 앱에서 @BotFather 를 열고 /newbot 전송
 2) 봇 이름(아무거나) → 봇 아이디 입력(bot 으로 끝나야 함)
-3) 받은 토큰을 아래에 붙여넣기
+3) (선택, 권장) /setjoingroups → Disable 로 이 봇이 그룹에 못 들어오게 해두면 더 안전
+4) 받은 토큰을 아래에 붙여넣기
 "@
 $pTelegram.Controls.Add($lblTg)
 
 $btnOpenBotFather = New-Object System.Windows.Forms.Button
 $btnOpenBotFather.Text = '@BotFather 열기'
-$btnOpenBotFather.Location = New-Object System.Drawing.Point(0, 115)
+$btnOpenBotFather.Location = New-Object System.Drawing.Point(0, 125)
 $btnOpenBotFather.Size = New-Object System.Drawing.Size(150, 32)
 $pTelegram.Controls.Add($btnOpenBotFather)
 
 $tokenBox = New-Object System.Windows.Forms.TextBox
-$tokenBox.Location = New-Object System.Drawing.Point(0, 160)
+$tokenBox.Location = New-Object System.Drawing.Point(0, 168)
 $tokenBox.Size = New-Object System.Drawing.Size(420, 28)
 $tokenBox.UseSystemPasswordChar = $true
 $pTelegram.Controls.Add($tokenBox)
 
 $btnValidateToken = New-Object System.Windows.Forms.Button
 $btnValidateToken.Text = '확인'
-$btnValidateToken.Location = New-Object System.Drawing.Point(430, 158)
+$btnValidateToken.Location = New-Object System.Drawing.Point(430, 166)
 $btnValidateToken.Size = New-Object System.Drawing.Size(100, 30)
 $pTelegram.Controls.Add($btnValidateToken)
 
 $lblTgStatus = New-Object System.Windows.Forms.Label
-$lblTgStatus.Location = New-Object System.Drawing.Point(0, 200)
-$lblTgStatus.Size = New-Object System.Drawing.Size(560, 90)
+$lblTgStatus.Location = New-Object System.Drawing.Point(0, 206)
+$lblTgStatus.Size = New-Object System.Drawing.Size(560, 84)
 $pTelegram.Controls.Add($lblTgStatus)
 
 $btnTelegramNext = New-Object System.Windows.Forms.Button
@@ -258,20 +277,51 @@ $btnValidateToken.Add_Click({
     if (-not $token) { $lblTgStatus.Text = '토큰을 붙여넣어 주세요.'; return }
     $btnValidateToken.Enabled = $false
     $lblTgStatus.Text = '검증 중...'
+    # 1-2 수정: 토큰을 자식 프로세스의 명령줄 인자로 넘기지 않고 환경변수로 넘긴다.
     $script:tgJob = Start-Job -ScriptBlock {
-        param($script, $token)
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $script -BotToken $token -MaxWaitSec 180 2>&1 | ForEach-Object { "$_" }
+        param($script, $tok)
+        $env:ASK_BOT_TOKEN = $tok
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $script -MaxWaitSec 180 2>&1 | ForEach-Object { "$_" }
+        "##ASK_EXIT=$LASTEXITCODE"
     } -ArgumentList (Join-Path $stepsDir '06-telegram-bot.ps1'), $token
     $script:tgTimer = Start-Poller -Job $script:tgJob -LogBox $null -OnLine {
         param($text)
-        if ($text -match '토큰 확인됨') { $lblTgStatus.Text = "토큰 확인됨. 텔레그램에서 방금 만든 봇에게 /start 를 보내주세요.`n(최대 3분 기다립니다)" }
-        elseif ($text -match '페어링 완료') { $lblTgStatus.Text = '연결 완료!'; $btnTelegramNext.Enabled = $true }
+        if ($text -match '^##ASK:TOKEN_OK') {
+            $lblTgStatus.Text = '토큰 확인됨. 코드를 받으면 알려드립니다...'
+        }
+        elseif ($text -match '^##ASK:PAIRING_CODE (\S+)') {
+            $lblTgStatus.Text = "방금 만든 봇에게 이 숫자를 보내주세요: $($Matches[1])`n(최대 3분 기다립니다)"
+        }
+        elseif ($text -match '^##ASK:PAIRING_FOUND (\S+) (.+)$') {
+            $pendingId = $Matches[1]
+            $displayName = $Matches[2]
+            $confirm = [System.Windows.Forms.MessageBox]::Show(
+                "$displayName 님을 주인으로 등록할까요?`n(id: $pendingId)",
+                '에이전트 스타터팩 v2', 'YesNo', 'Question')
+            $decisionSwitch = if ($confirm -eq [System.Windows.Forms.DialogResult]::Yes) { '-ConfirmPairing' } else { '-RejectPairing' }
+            $confirmJob = Start-Job -ScriptBlock {
+                param($script, $tok, $switchArg)
+                $env:ASK_BOT_TOKEN = $tok
+                & powershell -NoProfile -ExecutionPolicy Bypass -File $script $switchArg 2>&1 | ForEach-Object { "$_" }
+            } -ArgumentList (Join-Path $stepsDir '06-telegram-bot.ps1'), $token, $decisionSwitch
+            $confirmJob | Wait-Job | Out-Null
+            $confirmOutText = (Receive-Job -Job $confirmJob | Out-String)
+            Remove-Job $confirmJob -Force -ErrorAction SilentlyContinue
+            if ($decisionSwitch -eq '-ConfirmPairing' -and $confirmOutText -match '##ASK:PAIRED') {
+                $lblTgStatus.Text = '연결 완료!'
+                $btnTelegramNext.Enabled = $true
+            } else {
+                $lblTgStatus.Text = '등록을 취소했습니다. "확인"을 다시 눌러 코드를 새로 받으세요.'
+                $btnValidateToken.Enabled = $true
+            }
+        }
         elseif ($text -match '올바르지 않습니다') { $lblTgStatus.Text = '토큰이 올바르지 않습니다. 다시 확인해주세요.'; $btnValidateToken.Enabled = $true }
+        elseif ($text -match '에이전트가 켜져 있으면') { $lblTgStatus.Text = '에이전트가 이미 켜져서 같은 토큰으로 돌고 있는 것 같습니다. 꺼두고 다시 시도하세요.'; $btnValidateToken.Enabled = $true }
     } -OnDone {
-        param($j)
+        param($j, $exitCode)
         $btnValidateToken.Enabled = $true
-        if (-not $btnTelegramNext.Enabled) {
-            $lblTgStatus.Text = "/start 메시지를 못 받았습니다. 다시 눌러서 재시도하세요."
+        if (-not $btnTelegramNext.Enabled -and $exitCode -ne 0) {
+            $lblTgStatus.Text = "코드를 받지 못했습니다. 다시 눌러서 재시도하세요."
         }
     }
 })
@@ -280,25 +330,43 @@ $btnValidateToken.Add_Click({
 $pDone = New-Page -Key 'done'
 $lblDone = New-Object System.Windows.Forms.Label
 $lblDone.Location = New-Object System.Drawing.Point(0, 0)
-$lblDone.Size = New-Object System.Drawing.Size(580, 200)
+$lblDone.Size = New-Object System.Drawing.Size(580, 230)
 $lblDone.Text = @"
-✅ 설치 완료!
+설치 완료!
 
 텔레그램에서 방금 만든 봇에게 말을 걸어보세요.
-
 이어서 쓰기: claude.ai/code 나 클로드 앱에서도 같은 세션을 이어서 쓸 수 있어요
 (리모트 컨트롤 — PC 가 켜져있어야 합니다).
 
 권한이 필요한 작업(파일 삭제, 명령 실행 등)은 텔레그램으로 승인 버튼이 옵니다.
+ - 내가 방금 시킨 일과 상관없는 승인 요청은 거절하세요.
+ - "항상 허용"은 누르지 마세요 — 누를수록 승인 없이 되는 범위가 계속 넓어집니다.
+ - 토큰이 샜다고 생각되면 BotFather 에서 /revoke 로 즉시 폐기하세요.
+ - 클로드 계정에 2단계 인증을 켜두길 권합니다 — 리모트 컨트롤은 계정이 뚫리면 PC 조작으로 이어집니다.
 "@
 $pDone.Controls.Add($lblDone)
 
 $btnOpenWorkspace = New-Object System.Windows.Forms.Button
 $btnOpenWorkspace.Text = '작업 폴더 열기'
-$btnOpenWorkspace.Location = New-Object System.Drawing.Point(0, 210)
-$btnOpenWorkspace.Size = New-Object System.Drawing.Size(160, 36)
+$btnOpenWorkspace.Location = New-Object System.Drawing.Point(0, 240)
+$btnOpenWorkspace.Size = New-Object System.Drawing.Size(140, 36)
 $pDone.Controls.Add($btnOpenWorkspace)
 $btnOpenWorkspace.Add_Click({ Start-Process 'explorer.exe' -ArgumentList "`"$workspace`"" })
+
+# 7-7 수정: 자동 시작만 믿지 말고 지금 한 번 직접 실행해서 "이 폴더를 신뢰하시겠습니까"
+# 같은 첫 실행 확인을 사용자가 직접 보게 한다.
+$btnFirstRun = New-Object System.Windows.Forms.Button
+$btnFirstRun.Text = '지금 한 번 실행해보기'
+$btnFirstRun.Location = New-Object System.Drawing.Point(150, 240)
+$btnFirstRun.Size = New-Object System.Drawing.Size(160, 36)
+$pDone.Controls.Add($btnFirstRun)
+$btnFirstRun.Add_Click({
+    if (Test-Path $launcherPath) {
+        Start-Process -FilePath $launcherPath -WorkingDirectory $workspace
+    } else {
+        [System.Windows.Forms.MessageBox]::Show('실행기를 아직 찾을 수 없습니다 — 4/5 단계가 끝났는지 확인해주세요.', '에이전트 스타터팩 v2') | Out-Null
+    }
+})
 
 $btnFinish = New-Object System.Windows.Forms.Button
 $btnFinish.Text = '닫기'
@@ -312,9 +380,16 @@ $btnTelegramNext.Add_Click({
     $job = Start-Job -ScriptBlock {
         param($script)
         & powershell -NoProfile -ExecutionPolicy Bypass -File $script -StepsOnly '07-telegram-plugin,08-workspace,09-launcher-autostart' 2>&1 | ForEach-Object { "$_" }
+        "##ASK_EXIT=$LASTEXITCODE"
     } -ArgumentList $installScript
     Start-Poller -Job $job -LogBox $null -OnDone {
-        Show-Page -Key 'done' -Title '5/5 — 완료'
+        param($j, $exitCode)
+        if ($exitCode -eq 0) {
+            Show-Page -Key 'done' -Title '5/5 — 완료'
+        } else {
+            Show-Page -Key 'done' -Title '5/5 — 일부 실패'
+            $lblDone.Text = "일부 마무리 작업이 실패했습니다 (종료코드 $exitCode). 이 창을 닫고 설치기를 다시 실행하면 끝난 부분은 건너뛰고 이어서 진행됩니다.`n`n$($lblDone.Text)"
+        }
     } | Out-Null
 })
 

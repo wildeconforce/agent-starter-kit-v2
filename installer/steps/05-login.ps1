@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   5단계: 클로드 로그인. 설치기는 이메일/비번/토큰을 절대 받지 않음 — 브라우저 OAuth로
   사용자 본인이 직접 로그인. `claude auth status --json` 으로 로그인 여부를 확인하고,
@@ -49,3 +49,4 @@ if (-not (Test-ClaudeLoggedIn)) {
     exit 1
 }
 Write-StepLog -Message '클로드 로그인 확인됨'
+exit 0

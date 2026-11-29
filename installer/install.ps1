@@ -1,8 +1,14 @@
-<#
+﻿<#
 .SYNOPSIS
   에이전트 스타터팩 v2 — 원클릭 설치기 오케스트레이터.
   installer/steps/ 의 9단계를 순서대로 실행. 각 단계는 자체적으로 "이미 됐나?" 를
   체크해서 건너뛰므로, 중간에 끊겨도 다시 실행하면 이어서 진행된다(resume).
+
+  (7-3 수정: 예전엔 "완료한 단계 목록"을 별도 진행 파일에 저장해두고 그 목록에 있으면
+  단계 자신의 체크조차 없이 건너뛰었다 — 거짓으로 "성공" 기록이 남으면(예: 작업
+  스케줄러 등록 실패인데 다음 줄이 그냥 넘어가던 옛 버그) 다시는 그 단계를 시도하지
+  않는 문제가 있었다. 지금은 그 파일을 없애고 매번 각 단계 스스로의 "이미 됐나" 체크에만
+  맡긴다 — 이미 설치된 건 그 단계가 즉시 건너뛰므로 다시 실행해도 비용이 거의 없다.)
 
 .PARAMETER BotToken
   6단계(텔레그램 봇)용 토큰. 안 주면 그 단계에서 직접 입력받음(또는 GUI 가 넘겨줌).
@@ -11,7 +17,8 @@
   아무것도 설치/변경하지 않고 각 단계가 "무엇을 할지"만 출력.
 
 .PARAMETER AskHome
-  테스트용 — %USERPROFILE% 대신 쓸 가짜 홈 경로. 비우면 $env:ASK_HOME 또는 진짜 홈.
+  테스트용 — %USERPROFILE% 대신 쓸 가짜 홈 경로. 비우면 $env:ASK_HOME(ASK_TEST_MODE=1
+  일 때만) 또는 진짜 홈.
 
 .PARAMETER StepsOnly
   쉼표로 구분한 단계 이름만 실행(예: '01-git,02-vscode'). GUI 가 페이지별로
@@ -29,21 +36,6 @@ $stepsDir = Join-Path $PSScriptRoot 'steps'
 . (Join-Path $stepsDir '_common.ps1')
 
 if (-not $AskHome) { $AskHome = Get-AskHome }
-$progressFile = Join-Path $AskHome '.claude\agent-starter-kit-v2-install-progress.json'
-
-function Get-CompletedSteps {
-    if (-not (Test-Path $progressFile)) { return @() }
-    try { return @((Get-Content $progressFile -Raw | ConvertFrom-Json)) } catch { return @() }
-}
-
-function Add-CompletedStep {
-    param([string]$StepName)
-    if ($DryRun) { return } # dry-run 은 진행 상태를 저장하지 않음(아무것도 안 바꾸는 게 원칙)
-    $completed = @(Get-CompletedSteps) + $StepName | Select-Object -Unique
-    $dir = Split-Path $progressFile -Parent
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    ($completed | ConvertTo-Json) | Set-Content -Path $progressFile -Encoding utf8
-}
 
 # 순서 고정. 각 항목: 이름, 스크립트, 공통 외 추가 파라미터(해시테이블 — 이름으로
 # 정확히 바인딩되게. 배열을 splat 하면 위치 기반으로 바인딩돼 값이 엉뚱한 파라미터로
@@ -65,15 +57,9 @@ if ($StepsOnly) {
     $steps = @($steps | Where-Object { $wanted -contains $_.Name })
 }
 
-$completed = @(Get-CompletedSteps)
 Write-Host '=== 에이전트 스타터팩 v2 설치 시작 ==='
 
 foreach ($step in $steps) {
-    if ($completed -contains $step.Name) {
-        Write-Host "[건너뜀] $($step.Name) — 이전 실행에서 완료됨"
-        continue
-    }
-
     $scriptPath = Join-Path $stepsDir $step.Script
     $callParams = @{}
     foreach ($key in $step.ExtraParams.Keys) {
@@ -88,14 +74,34 @@ foreach ($step in $steps) {
 
     if ($exitCode -ne 0) {
         Write-Host ""
-        Write-Error "`"$($step.Name)`" 단계 실패 (종료코드 $exitCode). 문제 해결 후 install.ps1 을 다시 실행하면 여기서부터 이어서 진행합니다."
+        Write-Error "`"$($step.Name)`" 단계 실패 (종료코드 $exitCode). 문제 해결 후 install.ps1 을 다시 실행하면 이미 끝난 단계는 건너뛰고 이어서 진행합니다."
         exit $exitCode
     }
-    Add-CompletedStep -StepName $step.Name
+
+    # install.ps1 을 터미널에서 직접 돌리는 경우(GUI 는 06 을 따로 호출해서 직접 확인창을
+    # 띄운다) — 06 이 코드를 보낸 사람을 찾아 "대기" 상태로만 남겼으면 여기서 Y/N 으로
+    # 확인받고 확정/거절한다(1-1 수정: 확인 없이 등록되는 경로를 CLI 쪽에도 안 남긴다).
+    if ($step.Name -eq '06-telegram-bot' -and -not $DryRun) {
+        $pendingPath = Join-Path $AskHome '.claude\channels\telegram\pending-pairing.json'
+        if (Test-Path $pendingPath) {
+            $pending = Get-Content $pendingPath -Raw | ConvertFrom-Json
+            $displayName = if ($pending.username) { "$($pending.firstName) (@$($pending.username))" } else { "$($pending.firstName) (id: $($pending.id))" }
+            $answer = Read-Host "$displayName 님을 주인으로 등록할까요? (y/n)"
+            $confirmParams = @{ AskHome = $AskHome }
+            if ($BotToken) { $confirmParams['BotToken'] = $BotToken }
+            if ($answer -match '^(y|Y|예)$') { $confirmParams['ConfirmPairing'] = $true } else { $confirmParams['RejectPairing'] = $true }
+            & $scriptPath @confirmParams
+            if ($LASTEXITCODE -ne 0) {
+                Write-Error '페어링 확인 처리 실패'
+                exit $LASTEXITCODE
+            }
+        }
+    }
 }
 
 Write-Host '=== 설치 완료 ==='
 if (-not $DryRun) {
-    Write-Host "작업 폴더: $(Join-Path $AskHome 'Desktop\내-에이전트')"
+    Write-Host "작업 폴더: $(Join-Path $AskHome '내-에이전트')"
     Write-Host '텔레그램에서 말을 걸어보세요.'
 }
+exit 0

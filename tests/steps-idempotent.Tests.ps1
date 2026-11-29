@@ -1,14 +1,16 @@
-<#
+﻿<#
   이미 설치된 것(git/vscode/claude/bun/로그인/플러그인)을 다시 설치 시도하지 않고
   건너뜨는지 확인. 이 테스트 PC 에는 이미 다 깔려있으니 "이미 설치됨" 분기가
   자연스럽게 테스트된다 — winget/실제 네트워크 설치는 어차피 호출 안 됨.
 
   08/09 은 ASK_HOME(가짜 홈)에만 파일을 쓰므로 실제로 비-DryRun 으로도 실행해서
-  검증한다. 09 의 작업 스케줄러 등록은 이 PC에서 절대 실행하면 안 되므로 -DryRun 만.
+  검증한다. 09 의 시작프로그램/바탕화면 바로가기도 ASK_TEST_MODE=1 + 가짜 AskHome 일
+  때만 가짜 경로를 쓰므로(안전 규칙), 진짜 시작프로그램/바탕화면은 절대 안 건드린다.
 #>
 
 $stepsDir = Join-Path $PSScriptRoot '..\installer\steps'
 $scratchRoot = Join-Path $env:TEMP 'agentkit-v2-pester'
+$env:ASK_TEST_MODE = '1'
 
 function New-ScratchAskHome {
     $dir = Join-Path $scratchRoot ([Guid]::NewGuid().ToString('N'))
@@ -40,25 +42,79 @@ Describe '이미 설치된 도구는 건너뜀 (이 테스트 PC = git/code/clau
         $LASTEXITCODE | Should Be 0
         ($out -join "`n") | Should Match '로그인'
     }
-    It '07-telegram-plugin.ps1 -DryRun: 이미 설치+활성화됨 — 건너뜀' {
+    It '07-telegram-plugin.ps1 -DryRun: 이미 설치+활성화됨 — 건너뜀 (실제 claude plugin list --json 사용)' {
         $out = & powershell -NoProfile -File (Join-Path $stepsDir '07-telegram-plugin.ps1') -DryRun 2>&1
         $LASTEXITCODE | Should Be 0
         ($out -join "`n") | Should Match '건너뜀'
     }
 }
 
-Describe '08-workspace.ps1 — 작업 폴더 생성 + 재실행해도 덮어쓰지 않음' {
+Describe '07-telegram-plugin.ps1 — claude plugin list --json 응답을 정확히 해석 (2-6 수정: 문자열 비교 대신 JSON)' {
+    $fakeBinDir = Join-Path $scratchRoot ("fakebin-07-$([Guid]::NewGuid().ToString('N'))")
+    New-Item -ItemType Directory -Force -Path $fakeBinDir | Out-Null
+    $fakeClaudeCmd = Join-Path $fakeBinDir 'claude.cmd'
+    # (fakeBinDir 는 $scratchRoot 아래라 파일 맨 끝 '정리' Describe 에서 통째로 지워짐 —
+    # Pester 3.4 는 Describe 본문에서 바로 대입한 변수가 AfterAll 스코프에 안 보여서
+    # 여기서 따로 AfterAll 을 안 둔다.)
+
+    It '가짜 claude 가 enabled:true 로 응답하면 "건너뜀" — 실제 설치/네트워크 호출 전혀 안 함' {
+        # 다른 플러그인은 enabled 지만 우리가 찾는 id 는 없는 경우까지 같이 넣어 식별이
+        # id 로 정확히 되는지도 같이 본다(문자열 비교였다면 '✔ enabled' 만 보고 참이 됐을 상황).
+        Set-Content -Path $fakeClaudeCmd -Value @'
+@echo off
+echo [{"id":"other-plugin@someone","enabled":true},{"id":"telegram@claude-plugins-official","enabled":true}]
+'@ -Encoding ascii
+
+        $oldPath = $env:Path
+        try {
+            $env:Path = "$fakeBinDir;$oldPath"
+            $out = & powershell -NoProfile -File (Join-Path $stepsDir '07-telegram-plugin.ps1') 2>&1
+            ($out -join "`n") | Should Match '건너뜀'
+            $LASTEXITCODE | Should Be 0
+        } finally {
+            $env:Path = $oldPath
+        }
+    }
+
+    It '가짜 claude 가 enabled:false 로 응답하면 "건너뜀" 판정이 나오지 않음(=설치를 다시 시도하려 함)' {
+        Set-Content -Path $fakeClaudeCmd -Value @'
+@echo off
+echo [{"id":"telegram@claude-plugins-official","enabled":false}]
+'@ -Encoding ascii
+
+        $oldPath = $env:Path
+        try {
+            $env:Path = "$fakeBinDir;$oldPath"
+            $out = & powershell -NoProfile -File (Join-Path $stepsDir '07-telegram-plugin.ps1') -DryRun 2>&1
+            ($out -join "`n") | Should Not Match '건너뜀'
+            ($out -join "`n") | Should Match 'install'
+        } finally {
+            $env:Path = $oldPath
+        }
+    }
+}
+
+Describe '08-workspace.ps1 — 작업 폴더 생성(바탕화면 아님, 4-5 수정) + 재실행해도 덮어쓰지 않음 + deny 설정(5-1)' {
     $askHome = New-ScratchAskHome
 
-    It '처음 실행하면 CLAUDE.md / MEMORY.md 생성' {
+    It '처음 실행하면 홈 바로 밑에 CLAUDE.md / MEMORY.md / .claude/settings.json 생성' {
         & powershell -NoProfile -File (Join-Path $stepsDir '08-workspace.ps1') -AskHome $askHome 2>&1 | Out-Null
         $LASTEXITCODE | Should Be 0
-        (Join-Path $askHome 'Desktop\내-에이전트\CLAUDE.md') | Should Exist
-        (Join-Path $askHome 'Desktop\내-에이전트\MEMORY.md') | Should Exist
+        (Join-Path $askHome '내-에이전트\CLAUDE.md') | Should Exist
+        (Join-Path $askHome '내-에이전트\MEMORY.md') | Should Exist
+        (Join-Path $askHome '내-에이전트\.claude\settings.json') | Should Exist
+        (Join-Path $askHome 'Desktop\내-에이전트') | Should Not Exist
+    }
+
+    It '.claude/settings.json 에 permissions.deny 가 있고 .env/.ssh/.claude 를 막음' {
+        $settings = Get-Content (Join-Path $askHome '내-에이전트\.claude\settings.json') -Raw | ConvertFrom-Json
+        $settings.permissions.deny | Should Not Be $null
+        ($settings.permissions.deny -join ' ') | Should Match '\.env'
+        ($settings.permissions.deny -join ' ') | Should Match '\.ssh'
     }
 
     It '사용자가 CLAUDE.md 를 고친 뒤 재실행해도 덮어쓰지 않음(건너뜀)' {
-        $claudeMd = Join-Path $askHome 'Desktop\내-에이전트\CLAUDE.md'
+        $claudeMd = Join-Path $askHome '내-에이전트\CLAUDE.md'
         Set-Content -Path $claudeMd -Value '내가 직접 수정한 내용' -Encoding utf8
         $out = & powershell -NoProfile -File (Join-Path $stepsDir '08-workspace.ps1') -AskHome $askHome 2>&1
         $LASTEXITCODE | Should Be 0
@@ -69,18 +125,90 @@ Describe '08-workspace.ps1 — 작업 폴더 생성 + 재실행해도 덮어쓰�
     It '-DryRun 이면 폴더를 만들지 않음' {
         $freshHome = New-ScratchAskHome
         & powershell -NoProfile -File (Join-Path $stepsDir '08-workspace.ps1') -AskHome $freshHome -DryRun 2>&1 | Out-Null
-        (Join-Path $freshHome 'Desktop\내-에이전트') | Should Not Exist
+        (Join-Path $freshHome '내-에이전트') | Should Not Exist
     }
 }
 
-Describe '09-launcher-autostart.ps1 — DryRun 이면 아무 것도 안 만듦(작업 스케줄러 포함)' {
-    It '-DryRun: 실행기/바로가기/작업 스케줄러 전부 미생성' {
+Describe '09-launcher-autostart.ps1 — DryRun 이면 아무 것도 안 만듦' {
+    It '-DryRun: 실행기/바로가기 전부 미생성, 작업 스케줄러 대신 시작프로그램 방식임을 안내' {
         $askHome = New-ScratchAskHome
         $out = & powershell -NoProfile -File (Join-Path $stepsDir '09-launcher-autostart.ps1') -AskHome $askHome -DryRun 2>&1
         $LASTEXITCODE | Should Be 0
-        (Join-Path $askHome 'Desktop\내-에이전트\start-agent.cmd') | Should Not Exist
+        (Join-Path $askHome '내-에이전트\start-agent.cmd') | Should Not Exist
+        (Join-Path $askHome 'Startup\내 에이전트 시작.lnk') | Should Not Exist
         (Join-Path $askHome 'Desktop\내 에이전트 시작.lnk') | Should Not Exist
-        ($out -join "`n") | Should Match '작업 스케줄러'
+        ($out -join "`n") | Should Match '시작프로그램'
+    }
+}
+
+Describe '09-launcher-autostart.ps1 — 실행기가 작업 폴더 밖에 있고 claude 를 절대 경로로 부름 (4-1 수정)' {
+    $askHome = Join-Path $scratchRoot ("launcher-$([Guid]::NewGuid().ToString('N'))-한글폴더")
+    New-Item -ItemType Directory -Force -Path $askHome | Out-Null
+
+    # 가짜 claude.cmd: 받은 인자를 그대로 파일에 적고 종료 — 실행기가 PATH 검색이 아니라
+    # 절대 경로로 "바로 이 파일"을 부르는지 확인하기 위함.
+    # (echo 의 ">" 리다이렉션 대상 파일 경로는 일부러 순수 ASCII 폴더에 둔다 — 이 PC는
+    # 시스템 ANSI 코드페이지가 65001(UTF-8 베타)인데, 그 상태에서 배치파일이 "내부에서
+    # > 로 리다이렉션하는 대상 경로"에 한글이 있으면 그 리다이렉션 자체가 깨지는 별개의
+    # 레거시 버그를 이 세션에서 실측했다. claude.cmd 를 한글 경로에서 "호출"하는 것
+    # 자체는 정상 동작함(직접 검증됨) — 이건 테스트용 가짜 로그 파일의 위치 문제일 뿐,
+    # 실행기(start-agent.cmd)는 어디에도 ">" 리다이렉션을 안 쓰므로 실제 제품 코드와는
+    # 무관하다.)
+    $asciiLogDir = Join-Path $env:TEMP "agentkit-v2-pester-launcher-log-$([Guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force -Path $asciiLogDir | Out-Null
+    $fakeBinDir = Join-Path $askHome 'fakebin'
+    New-Item -ItemType Directory -Force -Path $fakeBinDir | Out-Null
+    $echoLog = Join-Path $asciiLogDir 'claude-args-seen.txt'
+    $fakeClaudeCmd = Join-Path $fakeBinDir 'claude.cmd'
+    Set-Content -Path $fakeClaudeCmd -Value "@echo off`r`necho %* > `"$echoLog`"`r`n" -Encoding ascii
+
+    # 워크스페이스(작업 폴더) 안에도 "가짜" claude.cmd 를 하나 심어둔다 — cmd.exe 는
+    # 현재 폴더를 PATH 보다 먼저 보므로, 실행기가 절대 경로로 안 부르고 그냥 `claude` 로
+    # 불렀다면 이 "함정" 파일이 실행돼 함정 로그가 생길 것이다(= 버그 재발 감지용).
+    $workspace = Join-Path $askHome '내-에이전트'
+    New-Item -ItemType Directory -Force -Path $workspace | Out-Null
+    $trapLog = Join-Path $asciiLogDir 'trap-triggered.txt'
+    Set-Content -Path (Join-Path $workspace 'claude.cmd') -Value "@echo off`r`necho TRAP > `"$trapLog`"`r`n" -Encoding ascii
+
+    $oldPath = $env:Path
+    try {
+        $env:Path = "$fakeBinDir;$oldPath"
+        & powershell -NoProfile -File (Join-Path $stepsDir '09-launcher-autostart.ps1') -AskHome $askHome 2>&1 | Out-Null
+        $genExit = $LASTEXITCODE
+
+        $launcherDir = Join-Path $askHome 'AppData\Local\AgentStarterKit'
+        $launcherPath = Join-Path $launcherDir 'start-agent.cmd'
+
+        It '실행기 생성 자체가 성공함' {
+            $genExit | Should Be 0
+        }
+        It '실행기가 작업 폴더 밖(LOCALAPPDATA 상당 경로)에 생성됨' {
+            $launcherPath | Should Exist
+        }
+        It '실행기 내용이 claude 를 절대 경로(가짜 claude.cmd 의 전체 경로)로 호출함' {
+            $content = Get-Content $launcherPath -Raw
+            $content | Should Match ([regex]::Escape($fakeClaudeCmd))
+        }
+        It 'BOM 없는 UTF-8 로 저장됨(한글 처리, 7-6)' {
+            $bytes = [IO.File]::ReadAllBytes($launcherPath)
+            ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) | Should Be $false
+        }
+
+        if (Test-Path $echoLog) { Remove-Item $echoLog -Force }
+        if (Test-Path $trapLog) { Remove-Item $trapLog -Force }
+        & $launcherPath
+
+        It '실제로 실행하면(한글 경로 포함) 가짜 claude.cmd 가 기대한 인자를 받음' {
+            $echoLog | Should Exist
+            (Get-Content $echoLog -Raw) | Should Match '--channels plugin:telegram@claude-plugins-official --remote-control'
+        }
+        It '작업 폴더 안의 "함정" claude.cmd 는 실행되지 않음(절대 경로 호출 확인)' {
+            $trapLog | Should Not Exist
+        }
+    } finally {
+        $env:Path = $oldPath
+        Remove-Item $askHome -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $asciiLogDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -95,6 +223,30 @@ Describe 'install.ps1 -StepsOnly — GUI 가 페이지별로 일부 단계만 �
         $text | Should Match '04-bun'
         $text | Should Not Match '02-vscode'
         $text | Should Not Match '03-claude-code'
+    }
+}
+
+Describe '.ps1 파일 인코딩 — 한글이 든 설치기 스크립트는 전부 UTF-8 BOM (7-6 수정)' {
+    $repoRoot = Join-Path $PSScriptRoot '..'
+    $targets = @(
+        (Join-Path $repoRoot 'installer\install.ps1')
+        (Join-Path $repoRoot 'installer\gui\gui.ps1')
+        (Join-Path $repoRoot 'installer\gui\build-exe.ps1')
+    ) + (Get-ChildItem (Join-Path $repoRoot 'installer\steps') -Filter '*.ps1' | ForEach-Object { $_.FullName })
+
+    foreach ($file in $targets) {
+        $name = Split-Path $file -Leaf
+        It "$name — 한글이 있으면 BOM 있는 UTF-8" {
+            $bytes = [IO.File]::ReadAllBytes($file)
+            $text = [IO.File]::ReadAllText($file, [Text.Encoding]::UTF8)
+            $hasKorean = [bool]($text -match '[가-힣]')
+            if ($hasKorean) {
+                $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+                $hasBom | Should Be $true
+            } else {
+                $true | Should Be $true
+            }
+        }
     }
 }
 

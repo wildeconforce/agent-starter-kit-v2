@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   7단계: 공식 텔레그램 플러그인 설치 (claude-plugins-official 마켓플레이스).
   이미 설치+활성화 돼 있으면 건너뜀.
@@ -16,10 +16,16 @@ if (-not (Test-CommandExists -Name 'claude')) {
     exit 1
 }
 
+# 2-6 수정: 문자열 비교(✔ enabled) 는 다른 플러그인이 켜져 있어도 참이 되거나, 콘솔
+# 인코딩/언어에 따라 영영 거짓이 될 수 있다 — `claude plugin list --json` 으로 이 플러그인의
+# id 를 정확히 찾아 enabled 필드만 본다.
 function Test-TelegramPluginEnabled {
     try {
-        $list = & claude plugin list 2>$null
-        return [bool]($list -match [regex]::Escape($PLUGIN_ID) -and $list -match '✔ enabled')
+        $json = & claude plugin list --json 2>$null
+        if (-not $json) { return $false }
+        $plugins = @($json | ConvertFrom-Json)
+        $match = $plugins | Where-Object { $_.id -eq $PLUGIN_ID } | Select-Object -First 1
+        return [bool]($match -and $match.enabled)
     } catch { return $false }
 }
 
@@ -44,3 +50,4 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 Write-StepLog -Message '텔레그램 플러그인 설치 완료 (재시작 후 적용)'
+exit 0

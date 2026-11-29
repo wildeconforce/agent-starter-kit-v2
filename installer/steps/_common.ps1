@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   에이전트 스타터팩 v2 설치기 — 공용 헬퍼. 모든 단계 스크립트가 dot-source 함.
 
@@ -6,10 +6,41 @@
   tests/ 에서 네트워크 없이 바로 단위 테스트한다 (ponytail: 가장 작은 테스트 가능 단위).
 #>
 
-# ASK_HOME 환경변수로 테스트용 가짜 홈을 덮어쓸 수 있게 한다. 기본값 = 진짜 사용자 홈.
+# 구형 Windows 10 의 PowerShell 5.1 은 기본 TLS 가 낮아 https 연결이 실패할 수 있다(2-4 수정).
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+
+# ASK_HOME 환경변수로 테스트용 가짜 홈을 덮어쓸 수 있게 한다 — 단 ASK_TEST_MODE=1 일 때만.
+# (1-6 수정: 배포본에 남은 ASK_HOME 값 때문에 실제 설치에서 토큰 저장 위치가 바뀌면 안 됨)
 function Get-AskHome {
-    if ($env:ASK_HOME -and $env:ASK_HOME.Trim()) { return $env:ASK_HOME }
+    if ($env:ASK_TEST_MODE -eq '1' -and $env:ASK_HOME -and $env:ASK_HOME.Trim()) { return $env:ASK_HOME }
     return $env:USERPROFILE
+}
+
+# 바탕화면/시작프로그램 폴더는 OneDrive 리다이렉션 등으로 %USERPROFILE%\Desktop 과 다를 수
+# 있어 실제 실행에서는 .NET 특수폴더 API 를 쓴다(4-5 수정). 테스트가 넘긴 가짜 AskHome(진짜
+# USERPROFILE 과 다른 값)이면 그 아래 가짜 하위폴더를 써서 진짜 바탕화면/시작프로그램 폴더를
+# 절대 건드리지 않는다.
+function Get-AskDesktop {
+    param([string]$AskHome)
+    if (-not $AskHome) { $AskHome = Get-AskHome }
+    if ($AskHome -ne $env:USERPROFILE) { return (Join-Path $AskHome 'Desktop') }
+    return [Environment]::GetFolderPath('Desktop')
+}
+
+function Get-AskStartupFolder {
+    param([string]$AskHome)
+    if (-not $AskHome) { $AskHome = Get-AskHome }
+    if ($AskHome -ne $env:USERPROFILE) { return (Join-Path $AskHome 'Startup') }
+    return [Environment]::GetFolderPath('Startup')
+}
+
+# 실행기(start-agent.cmd)는 에이전트가 쓸 수 있는 작업 폴더 밖에 있어야 한다(4-1 수정).
+# %LOCALAPPDATA% 상당 위치를 쓰고, 가짜 AskHome 이면 그 아래로.
+function Get-AskLocalAppData {
+    param([string]$AskHome)
+    if (-not $AskHome) { $AskHome = Get-AskHome }
+    if ($AskHome -ne $env:USERPROFILE) { return (Join-Path $AskHome 'AppData\Local') }
+    return $env:LOCALAPPDATA
 }
 
 # PowerShell 5.1 의 `-Encoding utf8` 은 BOM 을 붙인다. .env / access.json 은
@@ -35,11 +66,48 @@ function Test-CommandExists {
     return [bool](Get-Command $Name -ErrorAction SilentlyContinue)
 }
 
+function Test-WingetAvailable {
+    return (Test-CommandExists -Name 'winget')
+}
+
+# winget 설치는 현재 프로세스의 PATH 를 갱신하지 않는다 — 설치 직후 명령을 못 찾아서
+# 다음 단계가 괜히 실패하거나 폴백이 또 도는 문제(2-2 수정). 설치 성공 뒤 매번 호출.
+function Update-SessionPath {
+    $parts = @(
+        [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        [Environment]::GetEnvironmentVariable('Path', 'User')
+        "$env:USERPROFILE\.local\bin"
+        "$env:USERPROFILE\.bun\bin"
+        "$env:LOCALAPPDATA\Programs\Microsoft VS Code\bin"
+        "$env:ProgramFiles\Git\cmd"
+    ) | Where-Object { $_ }
+    $env:Path = ($parts -join ';')
+}
+
 # 로그에 토큰 원문이 절대 안 찍히게 — 앞 6글자만 보이고 나머지는 마스킹.
 function Protect-Secret {
     param([Parameter(Mandatory)][string]$Secret)
     if ($Secret.Length -le 6) { return '******' }
     return ($Secret.Substring(0, 6) + ('*' * 10))
+}
+
+# .env / access.json 이 들어있는 폴더 권한을 현재 사용자 + SYSTEM 으로 좁힌다(1-4 수정).
+# 실패해도(FAT 포맷, 권한 부족 등) 설치를 막지 않는다 — 최선 노력.
+function Protect-StateDirectory {
+    param([Parameter(Mandatory)][string]$Path)
+    try {
+        & icacls $Path /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" "SYSTEM:(OI)(CI)F" 2>&1 | Out-Null
+    } catch {}
+}
+
+# 예외에서 HTTP 상태 코드만 뽑는다 — 예외 메시지 전체를 찍으면 바인딩 실패 같은 경우
+# 토큰이 든 URL 이 섞여 나올 수 있다(1-5 수정).
+function Get-HttpStatusCode {
+    param($Exception)
+    try {
+        if (-not $Exception.Response) { return $null }
+        return [int]$Exception.Response.StatusCode
+    } catch { return $null }
 }
 
 # 텔레그램 플러그인(/telegram:configure)이 쓰는 형식과 동일: 따옴표 없이 KEY=VALUE, 다른 줄 보존.
@@ -65,7 +133,7 @@ function New-EnvFileContent {
     return ($lines -join "`n") + "`n"
 }
 
-# ACCESS.md 스키마와 동일: dmPolicy + allowFrom(숫자 ID 문자열 배열).
+# ACCESS.md 스키마와 동일: dmPolicy + allowFrom(숫자 ID 문자열 배열). 순수 함수(새 객체).
 function New-AccessJsonObject {
     param([Parameter(Mandatory)][string]$UserId)
     return [ordered]@{
@@ -74,17 +142,53 @@ function New-AccessJsonObject {
     }
 }
 
-# Telegram getUpdates 응답(파싱된 객체)에서 /start 를 보낸 개인 채팅(private chat) 의
-# 발신자 numeric id 를 고른다. 그룹/채널 메시지는 무시. 못 찾으면 $null.
-function Select-PrivateChatSenderId {
-    param($UpdatesResponse)
+# 기존 access.json 이 있으면 dmPolicy/allowFrom 두 필드만 바꾸고 나머지(예: 그룹 설정)는
+# 그대로 보존한다(1-7 수정: 예전엔 통째로 덮어써서 다른 설정이 사라졌다).
+function Merge-AccessJsonAllowFrom {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$UserId
+    )
+    $merged = [ordered]@{}
+    if (Test-Path $Path) {
+        try {
+            $existing = Get-Content $Path -Raw | ConvertFrom-Json
+            foreach ($prop in $existing.PSObject.Properties) { $merged[$prop.Name] = $prop.Value }
+        } catch {}
+    }
+    $merged['dmPolicy'] = 'allowlist'
+    $merged['allowFrom'] = @("$UserId")
+    return $merged
+}
+
+# 6자리 확인 코드 — 페어링 때 "먼저 말 건 사람"이 아니라 "이 코드를 보낸 사람"만 주인으로
+# 등록하기 위한 공유 비밀(1-1 수정).
+function New-PairingCode {
+    return ('{0:D6}' -f (Get-Random -Maximum 1000000))
+}
+
+# getUpdates 응답에서 "진짜 주인"의 메시지를 고른다. 전부 맞아야 함(1-1 수정):
+#   - 개인 대화(그룹/채널 아님), 상대가 나 자신(= chat.id == from.id)
+#   - 봇 계정 아님
+#   - 설치기가 폴링을 시작한 시각 이후에 온 메시지(지난 업데이트 제외)
+#   - 본문에 설치기가 화면에 보여준 확인 코드가 포함됨
+function Select-PairingSender {
+    param(
+        $UpdatesResponse,
+        [Parameter(Mandatory)][string]$Code,
+        [Parameter(Mandatory)][int64]$StartedAtUnix
+    )
     if (-not $UpdatesResponse -or -not $UpdatesResponse.result) { return $null }
     foreach ($update in $UpdatesResponse.result) {
         $msg = $update.message
-        if (-not $msg) { continue }
-        if ($msg.chat -and $msg.chat.type -eq 'private' -and $msg.from -and $msg.from.id) {
-            return "$($msg.from.id)"
-        }
+        if (-not $msg -or -not $msg.chat -or -not $msg.from) { continue }
+        if ($msg.chat.type -ne 'private') { continue }
+        if ($msg.from.is_bot) { continue }
+        if (-not $msg.from.id -or $msg.chat.id -ne $msg.from.id) { continue }
+        if (-not $msg.date -or [int64]$msg.date -lt $StartedAtUnix) { continue }
+        $text = "$($msg.text)".Trim()
+        if ($text -notmatch "(^|\s)$([regex]::Escape($Code))(\s|$)") { continue }
+        return $msg.from
     }
     return $null
 }
@@ -93,6 +197,14 @@ function Get-TelegramApiBase {
     param([string]$Override)
     if ($Override -and $Override.Trim()) { return $Override.TrimEnd('/') }
     return 'https://api.telegram.org'
+}
+
+# -ApiBase 는 로컬 가짜 서버(테스트)만 가리킬 수 있어야 한다 — 그렇지 않으면 토큰을 임의
+# 서버로 보내는 통로가 된다(1-6 수정).
+function Test-ApiBaseAllowed {
+    param([string]$Override)
+    if (-not $Override -or -not $Override.Trim()) { return $true }
+    return [bool]($Override.TrimEnd('/') -match '^https?://(127\.0\.0\.1|localhost)(:\d+)?$')
 }
 
 function Invoke-TelegramGetMe {
@@ -124,4 +236,33 @@ function Invoke-TelegramSendMessage {
     $uri = "$base/bot$Token/sendMessage"
     $body = @{ chat_id = $ChatId; text = $Text } | ConvertTo-Json -Compress
     return Invoke-RestMethod -Uri $uri -Method Post -ContentType 'application/json; charset=utf-8' -Body $body
+}
+
+# 폴링을 시작하기 전에 밀린 업데이트(최대 24시간치)를 전부 버린다 — offset=-1 로 "마지막
+# 한 건"만 받아 그 update_id+1 을 다음 offset 으로 쓰면 그 이전 것들은 텔레그램 서버에서
+# ack 처리돼 다시 오지 않는다(1-1 수정: 예전엔 offset=0 으로 시작해 지난 메시지를 그대로 받았다).
+function Get-TelegramBacklogOffset {
+    param([Parameter(Mandatory)][string]$Token, [string]$ApiBase)
+    try {
+        $resp = Invoke-TelegramGetUpdates -Token $Token -ApiBase $ApiBase -Offset -1 -TimeoutSec 0
+    } catch {
+        return 0
+    }
+    if ($resp.result -and $resp.result.Count -gt 0) {
+        return ([int64]$resp.result[-1].update_id + 1)
+    }
+    return 0
+}
+
+# GUI 가 백그라운드 Job 의 줄 출력에서 "##ASK_EXIT=<n>" 마커를 찾아 마지막 값을 돌려준다
+# (7-1 수정: Job.State 는 자식 powershell 이 0 이 아닌 코드로 끝나도 'Completed' 라서
+# 성공 여부를 판정할 수 없다 — 종료코드를 별도 줄로 내보내 그것으로 판정한다). 순수 함수라
+# WinForms 없이도 테스트할 수 있다.
+function Get-AskExitCodeFromLines {
+    param([string[]]$Lines)
+    $code = $null
+    foreach ($line in $Lines) {
+        if ("$line" -match '^##ASK_EXIT=(-?\d+)$') { $code = [int]$Matches[1] }
+    }
+    return $code
 }
