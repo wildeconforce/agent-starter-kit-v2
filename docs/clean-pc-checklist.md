@@ -6,6 +6,7 @@
 설치" 경로는 배포 전에 아래 중 하나에서 **사람이 직접** 한 번 끝까지 해봐야 합니다:
 
 - VirtualBox/Hyper-V 등으로 만든 깨끗한 Windows 10/11 VM, 또는
+  → `tools/vm-test/new-test-vm.ps1` 이 VirtualBox 설치·윈도우 11 자동 설치·exe 공유·스냅샷(-Snapshot/-Reset)까지 해 줌(디스크 여유 45GB 필요)
 - 아무것도 안 깔린 여분 PC
 
 ## 준비
