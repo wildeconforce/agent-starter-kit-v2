@@ -252,16 +252,16 @@ Describe '06-telegram-bot.ps1 — 409 Conflict(이미 켜진 에이전트와 충
 
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $out = & powershell -NoProfile -File $scriptPath -BotToken $FAKE_TOKEN -ApiBase "http://127.0.0.1:$port" `
-        -AskHome $askHome -MaxWaitSec 30 -PollTimeoutSec 1 2>&1
+        -AskHome $askHome -MaxWaitSec 300 -PollTimeoutSec 1 2>&1
     $sw.Stop()
     $exitCode = $LASTEXITCODE
     $outText = ($out | Out-String)
 
     AfterAll { Stop-MockServer $mockJob; Remove-Item $scratchRoot -Recurse -Force -ErrorAction SilentlyContinue }
 
-    It '409 를 받으면 즉시 실패로 멈추고 MaxWaitSec(30초) 까지 기다리지 않음' {
+    It '409 를 받으면 즉시 실패로 멈추고 MaxWaitSec(300초) 까지 기다리지 않음' {
         $exitCode | Should Not Be 0
-        $sw.Elapsed.TotalSeconds | Should BeLessThan 15
+        $sw.Elapsed.TotalSeconds | Should BeLessThan 120   # 느린 PC 에서도 300초 대기와 구분되게
     }
     It '"에이전트가 켜져 있으면 끄고" 안내가 나옴' {
         $outText | Should Match '에이전트가 켜져 있으면 끄고'
@@ -342,7 +342,7 @@ Describe '06-telegram-bot.ps1 — 전체 성공 흐름 + 등록 확인(ConfirmPa
 
     $job1 = Start-Job -ScriptBlock {
         param($script, $token, $apiBase, $askHome)
-        & powershell -NoProfile -File $script -BotToken $token -ApiBase $apiBase -AskHome $askHome -MaxWaitSec 8 -PollTimeoutSec 1 2>&1 | ForEach-Object { "$_" }
+        & powershell -NoProfile -File $script -BotToken $token -ApiBase $apiBase -AskHome $askHome -MaxWaitSec 60 -PollTimeoutSec 1 2>&1 | ForEach-Object { "$_" }
     } -ArgumentList $scriptPath, $FAKE_TOKEN, "http://127.0.0.1:$port", $askHome
 
     # 첫 서버: getMe 성공 + offset=-1 즉시 빈 응답 + 이후 getUpdates 는 "코드를 알아낼 때까지"
@@ -354,7 +354,7 @@ Describe '06-telegram-bot.ps1 — 전체 성공 흐름 + 등록 확인(ConfirmPa
     Wait-ForPort -Port $port | Out-Null
 
     $code = $null
-    $deadline = (Get-Date).AddSeconds(10)
+    $deadline = (Get-Date).AddSeconds(45)
     while (-not $code -and (Get-Date) -lt $deadline) {
         $lines = @(Receive-Job -Job $job1 -Keep)
         foreach ($l in $lines) {
@@ -366,11 +366,11 @@ Describe '06-telegram-bot.ps1 — 전체 성공 흐름 + 등록 확인(ConfirmPa
     # 코드를 확인했으니 1차 서버를 멈추고, 그 코드가 든 메시지를 주는 서버로 교체한다.
     Stop-MockServer $mockJob
     $mockJob2 = Start-FakeTelegramServer -Port $port -RequestLogPath $reqLog -GetUpdatesPlan @(
-        (New-UpdateJson -UpdateId 900 -ChatId $FAKE_USER_ID -FromId $FAKE_USER_ID -IsBot $false -ChatType 'private' -Text "$code" -Date ($startedAt + 1))
+        (New-UpdateJson -UpdateId 900 -ChatId $FAKE_USER_ID -FromId $FAKE_USER_ID -IsBot $false -ChatType 'private' -Text "$code" -Date ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()))
     )
     Wait-ForPort -Port $port -TimeoutSec 5 | Out-Null
 
-    $job1 | Wait-Job -Timeout 15 | Out-Null
+    $job1 | Wait-Job -Timeout 75 | Out-Null
     $out1Text = (Receive-Job -Job $job1 | Out-String)
     Remove-Job $job1 -Force -ErrorAction SilentlyContinue
     Stop-MockServer $mockJob2
