@@ -14,7 +14,9 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
-$installerRoot = Split-Path $PSScriptRoot -Parent
+# exe 로 빌드될 때는 build-exe.ps1 이 만든 부트스트랩 블록이 이 변수를 먼저 설정해둔다
+# (압축 해제된 위치). 소스에서 바로 실행할 때는 여기서 옛날처럼 계산한다.
+if (-not $installerRoot) { $installerRoot = Split-Path $PSScriptRoot -Parent }
 $stepsDir = Join-Path $installerRoot 'steps'
 $installScript = Join-Path $installerRoot 'install.ps1'
 . (Join-Path $stepsDir '_common.ps1')
