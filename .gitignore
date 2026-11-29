@@ -15,3 +15,6 @@ secrets/
 # 본인 키가 박힌 bot.py 사본 (실수로 커밋 방지)
 bot.py.local
 bot.local.py
+
+# installer/gui/build-exe.ps1 빌드 결과 (바이너리는 커밋 안 함 — 로컬에서 다시 빌드)
+installer/gui/dist/

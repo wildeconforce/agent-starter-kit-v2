@@ -138,11 +138,11 @@ ALLOWED_USER_IDS = []
    - 따옴표 `"` 안의 글자 (`여기에_본인_Google_AI_Studio_키_붙여넣기`) 를 마우스로 드래그해서 선택
    - Delete 키로 지움
    - 준비물 1 에서 받은 API 키 (`AIzaSy...`) 붙여넣기 (Ctrl+V)
-   - 결과 예시: `GOOGLE_API_KEY = "AIzaSyBLMQFW7FTf5U7pSqbRGN42QwCAKx5cRkA"`
+   - 결과 예시: `GOOGLE_API_KEY = "AIzaSy...본인_키"`
 
 2. **`TELEGRAM_BOT_TOKEN` 줄**:
    - 마찬가지로 따옴표 안 글자 지우고 준비물 2 의 봇 토큰 (`1234...:ABC...`) 붙여넣기
-   - 결과 예시: `TELEGRAM_BOT_TOKEN = "8696980063:AAGVIddm4WpKTYyxGLsIa4jhdI3SiDxiDas"`
+   - 결과 예시: `TELEGRAM_BOT_TOKEN = "123456789:ABC...본인_토큰"`
 
 **`ALLOWED_USER_IDS = []` 줄은 손대지 마세요.** (선택사항이고 비워두면 본인 + 누구나 사용 가능)
 
@@ -238,4 +238,4 @@ shell:startup
 
 **캡처 + 어느 STEP** 알려주세요. 어떤 화면 보이는지 봐야 답할 수 있어요.
 
-자주 묻는 질문은 [README.md](README.md) 의 FAQ 섹션 참고.
+자주 묻는 질문은 [루트 README.md](../README.md) 참고 (v1 은 이 legacy/ 폴더 안에서만 완결된 흐름입니다).
