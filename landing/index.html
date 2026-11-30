@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="google-adsense-account" content="ca-pub-1141066737443335">
+<script>
+  /* 사이트 공통: 애드센스 자동 광고와 GA */
+  (function () {
+    function add(src, cross) {
+      var s = document.createElement('script');
+      s.async = true; s.src = src;
+      if (cross) s.crossOrigin = 'anonymous';
+      document.head.appendChild(s);
+    }
+    add('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1141066737443335', true);
+    add('https://www.googletagmanager.com/gtag/js?id=G-W824RRMKEE');
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = function () { window.dataLayer.push(arguments); };
+    window.gtag('js', new Date());
+    window.gtag('config', 'G-W824RRMKEE');
+  })();
+</script>
+<title>에이전트 스타터팩 — 클로드 구독만 있으면 되는 원클릭 AI 에이전트 (Windows)</title>
+<meta name="description" content="클로드 Pro/Max 구독자를 위한 무료 Windows 설치기. exe 하나로 Claude Code 설치, 클로드 로그인, 텔레그램 봇 연결, 리모트 컨트롤, 자동 시작까지. API 키 필요 없음.">
+<meta name="keywords" content="클로드 코드 설치, Claude Code 윈도우, 클로드 텔레그램, AI 에이전트 만들기, 클로드 리모트 컨트롤, 에이전트 스타터팩">
+<link rel="canonical" href="https://www.wildeconforce.com/agent-starter-kit">
+<meta property="og:type" content="website">
+<meta property="og:title" content="에이전트 스타터팩 — 클로드 구독 원클릭 에이전트">
+<meta property="og:description" content="exe 하나로 Claude Code + 텔레그램 봇 + 리모트 컨트롤 + 자동 시작. API 키 없이 클로드 구독만으로.">
+<meta property="og:image" content="https://www.wildeconforce.com/agent-starter-kit/img/6-done.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  :root { --bg:#0f1115; --card:#171a21; --ink:#eef0f4; --mute:#9aa3b2; --line:#272b35; --accent:#d97757; --ok:#5fbf8f; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif; line-height:1.7; }
+  a { color: var(--accent); }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 0 16px; }
+  header { padding: 56px 0 24px; }
+  .tag { display:inline-block; font-size:13px; font-weight:700; color:var(--accent); border:1px solid var(--accent); border-radius:999px; padding:2px 12px; }
+  h1 { font-size: clamp(28px, 5vw, 42px); line-height:1.25; margin: 14px 0 12px; }
+  .lead { font-size: 18px; color: var(--mute); margin: 0 0 24px; }
+  .cta { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+  .btn { display:inline-block; background:var(--accent); color:#fff; font-weight:800; text-decoration:none; padding:14px 22px; border-radius:12px; }
+  .btn.ghost { background:transparent; border:1px solid var(--line); color:var(--ink); }
+  .small { font-size: 13px; color: var(--mute); }
+  section { padding: 28px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 24px; margin: 0 0 14px; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .card { background: var(--card); border:1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+  .card b { display:block; margin-bottom: 4px; }
+  ol.steps { list-style:none; padding:0; margin:0; counter-reset: s; }
+  ol.steps > li { counter-increment: s; margin: 0 0 30px; }
+  ol.steps > li h3 { margin: 0 0 6px; font-size: 19px; }
+  ol.steps > li h3::before { content: counter(s); display:inline-grid; place-items:center; width:28px; height:28px; margin-right:10px; border-radius:50%; background:var(--accent); color:#fff; font-size:15px; }
+  figure { margin: 12px 0 0; }
+  figure img { width: 100%; max-width: 620px; height:auto; display:block; border-radius: 10px; border:1px solid var(--line); background:#fff; }
+  figcaption { font-size: 13px; color: var(--mute); margin-top: 6px; }
+  code { background:#20242d; padding: 1px 6px; border-radius: 6px; font-size: 14px; word-break: break-all; }
+  ul.check { padding-left: 20px; }
+  ul.check li { margin: 4px 0; }
+  details { background:var(--card); border:1px solid var(--line); border-radius:12px; padding: 12px 16px; margin: 10px 0; }
+  summary { cursor:pointer; font-weight:700; }
+  footer { padding: 32px 0 48px; color: var(--mute); font-size: 13px; border-top:1px solid var(--line); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <span class="tag">무료 · Windows · 베타</span>
+  <h1>클로드 구독만 있으면,<br>exe 하나로 내 AI 에이전트 완성</h1>
+  <p class="lead">Claude Code 설치부터 로그인, 텔레그램 봇 연결, 휴대폰에서 이어 쓰기, PC 켤 때 자동 실행까지.
+    명령어 한 줄 몰라도 버튼만 누르면 됩니다. <b>API 키는 필요 없습니다.</b></p>
+  <div class="cta">
+    <a class="btn" href="https://github.com/wildeconforce/agent-starter-kit-v2/releases/download/v2.0.0-beta/AgentStarterKitV2.exe">설치 파일 받기 (95KB)</a>
+    <a class="btn ghost" href="https://github.com/wildeconforce/agent-starter-kit-v2">소스 코드 보기 (GitHub)</a>
+  </div>
+  <p class="small">v2.0.0-beta · Windows 10/11 · 클로드 Pro/Max 개인 구독 필요 · 오픈소스(MIT)</p>
+</header>
+
+<section>
+  <h2>이런 분을 위해 만들었습니다</h2>
+  <div class="grid">
+    <div class="card"><b>클로드 구독은 하는데</b>터미널·설정 파일 이야기만 나오면 막히는 분</div>
+    <div class="card"><b>폰으로 일 시키고 싶은 분</b>밖에서 텔레그램으로 "이 자료 정리해 줘"라고 보내면 집 PC가 일합니다</div>
+    <div class="card"><b>설정에 시간 쓰기 싫은 분</b>여러 블로그 글 따라 하다 반나절 날리는 대신 10분이면 끝</div>
+  </div>
+</section>
+
+<section>
+  <h2>설치하면 생기는 것</h2>
+  <ul class="check">
+    <li><b>Claude Code</b> — 클로드가 내 PC에서 파일을 만들고 고치고 조사하는 에이전트 (공식 설치기)</li>
+    <li><b>텔레그램 봇</b> — 휴대폰 텔레그램으로 에이전트에게 일을 시키고 답을 받습니다 (공식 텔레그램 플러그인)</li>
+    <li><b>리모트 컨트롤</b> — claude.ai/code나 클로드 앱에서 같은 작업을 이어서 볼 수 있습니다</li>
+    <li><b>자동 시작</b> — PC에 로그인하면 에이전트가 알아서 켜집니다 (관리자 권한 불필요)</li>
+    <li><b>내 작업 폴더</b> — <code>내-에이전트</code> 폴더와 초보자용 규칙 파일(CLAUDE.md, MEMORY.md)</li>
+    <li>함께 설치: Git, Bun, VS Code + Claude Code 확장</li>
+  </ul>
+</section>
+
+<section>
+  <h2>설치 과정 (약 10분)</h2>
+  <ol class="steps">
+    <li>
+      <h3>설치 파일 실행</h3>
+      <p>받은 <code>AgentStarterKitV2.exe</code>를 더블클릭하고 <b>설치 시작</b>을 누릅니다.
+        "Windows의 PC 보호" 창이 뜨면 <b>추가 정보 → 실행</b>을 누르세요(아직 코드 서명 전이라 뜹니다).</p>
+      <figure><img src="/agent-starter-kit/img/1-start.png" alt="에이전트 스타터팩 설치 시작 화면" loading="lazy"><figcaption>첫 화면 — 설치 시작 버튼 하나</figcaption></figure>
+    </li>
+    <li>
+      <h3>기본 도구 자동 설치 (3~5분)</h3>
+      <p>Git, VS Code, Claude Code, Bun, 텔레그램 플러그인이 차례로 깔립니다. 이미 있는 건 건너뜁니다.
+        관리자 승인 창이 뜨면 "예"를 누르세요.</p>
+      <figure><img src="/agent-starter-kit/img/2-install.png" alt="기본 도구 설치 진행 화면" loading="lazy"><figcaption>설치 로그가 실시간으로 보입니다</figcaption></figure>
+    </li>
+    <li>
+      <h3>클로드 로그인</h3>
+      <p><b>로그인 하기</b>를 누르면 브라우저가 열립니다. 평소처럼 내 클로드 계정으로 로그인하고 승인하면 끝.
+        <b>설치기는 아이디·비밀번호를 받지 않습니다.</b></p>
+      <figure><img src="/agent-starter-kit/img/3-login.png" alt="클로드 로그인 확인 화면" loading="lazy"><figcaption>로그인되면 "로그인 확인됨"이 뜹니다</figcaption></figure>
+    </li>
+    <li>
+      <h3>텔레그램 봇 만들고 연결 (2분)</h3>
+      <p>텔레그램에서 <b>@BotFather</b>에게 <code>/newbot</code>을 보내 봇 이름을 정하면 토큰을 줍니다.
+        그 토큰을 붙여넣고 <b>확인</b>을 누르면 화면에 <b>6자리 숫자</b>가 나옵니다. 방금 만든 봇에게 그 숫자를 보내세요.</p>
+      <figure><img src="/agent-starter-kit/img/4-telegram-code.png" alt="텔레그램 토큰 입력과 확인 코드 화면" loading="lazy"><figcaption>토큰은 가려지고, 확인용 6자리 코드가 나옵니다</figcaption></figure>
+      <p>숫자를 보낸 사람이 맞는지 한 번 더 물어봅니다. <b>예</b>를 누르면 그 텔레그램 계정만 봇을 쓸 수 있습니다.
+        다른 사람이 봇에게 말을 걸어도 등록되지 않습니다.</p>
+      <figure><img src="/agent-starter-kit/img/4b-confirm.png" alt="주인 등록 확인 창" loading="lazy"><figcaption>"○○님을 주인으로 등록할까요?" — 본인 확인 후 등록 (이름·ID는 가림)</figcaption></figure>
+      <figure><img src="/agent-starter-kit/img/5-connected.png" alt="텔레그램 연결 완료 화면" loading="lazy"><figcaption>연결 완료!</figcaption></figure>
+    </li>
+    <li>
+      <h3>완료 — 텔레그램으로 말 걸기</h3>
+      <p>완료 화면에서 <b>지금 한 번 실행해보기</b>를 누르고, 텔레그램에서 봇에게 말을 걸어 보세요.
+        다음부터는 PC에 로그인만 하면 자동으로 켜집니다.</p>
+      <figure><img src="/agent-starter-kit/img/6-done.png" alt="설치 완료 화면과 안전 안내" loading="lazy"><figcaption>완료 화면의 안전 수칙도 꼭 읽어 주세요</figcaption></figure>
+      <figure><img src="/agent-starter-kit/img/7-telegram-reply.png" alt="텔레그램에서 에이전트가 답하는 모습" loading="lazy"><figcaption>실제 시험: 재로그인 후 아무것도 안 눌렀는데 텔레그램에 바로 응답</figcaption></figure>
+    </li>
+  </ol>
+</section>
+
+<section>
+  <h2>안전하게 만들었습니다</h2>
+  <ul class="check">
+    <li><b>내 텔레그램만 응답</b> — 설치 때 코드를 보내고 "예"를 누른 계정 외에는 봇이 반응하지 않습니다.</li>
+    <li><b>위험한 일은 승인 후에</b> — 파일 수정·명령 실행처럼 권한이 필요한 일은 텔레그램으로 승인 버튼이 옵니다.</li>
+    <li><b>비밀 파일 잠금</b> — 봇 토큰·설정 파일은 에이전트가 읽거나 고치지 못하게 막아 두었습니다.</li>
+    <li><b>운영자 서버 없음</b> — 모든 것이 내 PC와 공식 서비스(클로드·텔레그램) 사이에서만 오갑니다.</li>
+    <li><b>외부 보안 점검 반영</b> — AI 보안 점검에서 나온 지적을 모두 고쳤고, 자동 테스트 103개와 깨끗한 윈도우 실기 시험을 통과했습니다.</li>
+  </ul>
+  <p class="small">받은 파일이 원본인지 확인: PowerShell에서 <code>Get-FileHash .\AgentStarterKitV2.exe</code> →
+    <code>0D7410689D89F8D415287CBEE7E6D216D3AA33DA30033C0D6A0597475E20CE0F</code></p>
+</section>
+
+<section>
+  <h2>자주 묻는 질문</h2>
+  <details><summary>돈이 따로 드나요?</summary><p>설치기는 무료입니다. 클로드 Pro 또는 Max 구독만 있으면 되고, API 키나 추가 요금은 없습니다. 텔레그램도 무료입니다.</p></details>
+  <details><summary>맥(Mac)에서도 되나요?</summary><p>지금은 Windows 10/11 전용입니다.</p></details>
+  <details><summary>회사 계정(Team/Enterprise)도 되나요?</summary><p>조직 관리자가 클로드의 채널(channels) 기능을 먼저 켜 줘야 텔레그램 연결이 됩니다. 개인 Pro/Max는 바로 됩니다.</p></details>
+  <details><summary>PC를 꺼도 텔레그램이 답하나요?</summary><p>아니요. 에이전트는 내 PC에서 돌기 때문에 PC가 켜져 있어야 답합니다.</p></details>
+  <details><summary>"PC 보호" 경고가 뜨는데 괜찮나요?</summary><p>아직 코드 서명(유료 인증서)을 붙이지 않아 뜨는 경고입니다. 위의 SHA256 값으로 원본인지 확인한 뒤 "추가 정보 → 실행"을 누르세요. 소스 코드는 GitHub에 모두 공개되어 있습니다.</p></details>
+  <details><summary>지우고 싶으면요?</summary><p>시작프로그램 폴더(<code>Win+R → shell:startup</code>)의 <code>내 에이전트 시작.cmd</code>를 지우고, BotFather에서 봇을 삭제하면 됩니다. 자세한 방법은 GitHub README의 "제거" 항목에 있습니다.</p></details>
+  <details><summary>다음 버전에는 뭐가 들어가나요?</summary><p>VS Code로 바로 열기, 크롬 연결(Claude in Chrome), 자주 쓰는 MCP 서버 골라 등록하기를 준비하고 있습니다.</p></details>
+</section>
+
+<footer>
+  만든 사람: <a href="/">wildeconforce</a> · <a href="/privacy">개인정보처리방침</a> ·
+  이 페이지에는 사이트 공통 Google 애드센스 광고와 방문 통계(Google Analytics)가 있습니다. 설치기 자체는 어떤 정보도 운영자에게 보내지 않습니다.
+</footer>
+
+</div>
+</body>
+</html>
