@@ -101,6 +101,16 @@ function Add-PathEntryString {
     return ($Current.TrimEnd(';') + ';' + $Entry)
 }
 
+# 이미 떠 있는 탐색기·새 창이 HKCU\Environment 변경을 보게 알린다(실패해도 다음 로그온부터는
+# 반영). Add-UserPathEntry 와 (10단계) 팩 키 저장이 같이 쓴다.
+function Send-EnvironmentChangeBroadcast {
+    try {
+        Add-Type -Namespace AskNative -Name Env -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w, string l, uint f, uint t, out UIntPtr r);' -ErrorAction SilentlyContinue
+        $r = [UIntPtr]::Zero
+        [AskNative.Env]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 2000, [ref]$r) | Out-Null
+    } catch {}
+}
+
 # 사용자 PATH(HKCU\Environment) 에 영구로 추가. %USERPROFILE% 같은 원문을 펼쳐 버리지 않게
 # 레지스트리 값을 펼치지 않고 읽어 REG_EXPAND_SZ 로 다시 쓴다.
 function Add-UserPathEntry {
@@ -112,13 +122,16 @@ function Add-UserPathEntry {
         if ($null -eq $new) { return $false }
         $key.SetValue('Path', $new, [Microsoft.Win32.RegistryValueKind]::ExpandString)
     } finally { $key.Close() }
-    # 이미 떠 있는 탐색기·새 창이 바뀐 PATH 를 보게 알린다(실패해도 다음 로그온부터는 반영).
-    try {
-        Add-Type -Namespace AskNative -Name Env -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w, string l, uint f, uint t, out UIntPtr r);' -ErrorAction SilentlyContinue
-        $r = [UIntPtr]::Zero
-        [AskNative.Env]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 2000, [ref]$r) | Out-Null
-    } catch {}
+    Send-EnvironmentChangeBroadcast
     return $true
+}
+
+# 팩 API 키를 사용자 환경변수로 영구 저장(HKCU\Environment, REG_SZ) — 10단계가 씀. 값은
+# 어디에도 로그로 찍지 않는다(호출부에서 Write-StepLog 로 값을 넘기지 않도록 주의).
+function Set-UserEnvVar {
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Value)
+    [Environment]::SetEnvironmentVariable($Name, $Value, 'User')
+    Send-EnvironmentChangeBroadcast
 }
 
 # 첫 실행 때 클로드가 묻는 화면들(글자색 고르기·보안 안내·"이 폴더를 신뢰하나요?" — 기본값이
@@ -137,6 +150,43 @@ function Set-ClaudeFirstRunObject {
     if (-not $proj) { $Config.projects | Add-Member -NotePropertyName $projKey -NotePropertyValue ([pscustomobject]@{}); $proj = $Config.projects.PSObject.Properties[$projKey] }
     & $set $proj.Value 'hasTrustDialogAccepted' $true
     return $Config
+}
+
+# 순수: settings.json 객체에 extraKnownMarketplaces.<마켓이름>.autoUpdate=true 만 추가/보존.
+# (팩 저장소 CONTRACT.md 2026-12-01 실측: claude plugin marketplace add 직후엔 source 만
+# 있고 autoUpdate 가 없음 — 서드파티 마켓은 기본 꺼짐. 설치기가 이 필드를 추가해야 "연결된
+# 팩은 자동 업데이트"가 실제로 켜진다. 다른 마켓플레이스 항목·settings.json 의 다른 키는
+# 절대 안 건드림 — 08 의 작업폴더 settings.json 과는 다른 파일(사용자 전역 설정)이다.)
+function Merge-MarketplaceAutoUpdateSettings {
+    param($Settings, [Parameter(Mandatory)][string]$MarketplaceName)
+    if ($null -eq $Settings) { $Settings = [pscustomobject]@{} }
+    if (-not $Settings.PSObject.Properties['extraKnownMarketplaces'] -or $null -eq $Settings.extraKnownMarketplaces) {
+        if ($Settings.PSObject.Properties['extraKnownMarketplaces']) { $Settings.extraKnownMarketplaces = [pscustomobject]@{} }
+        else { $Settings | Add-Member -NotePropertyName 'extraKnownMarketplaces' -NotePropertyValue ([pscustomobject]@{}) }
+    }
+    $emk = $Settings.extraKnownMarketplaces
+    if (-not $emk.PSObject.Properties[$MarketplaceName]) {
+        $emk | Add-Member -NotePropertyName $MarketplaceName -NotePropertyValue ([pscustomobject]@{})
+    }
+    $entry = $emk.PSObject.Properties[$MarketplaceName].Value
+    if ($entry.PSObject.Properties['autoUpdate']) { $entry.autoUpdate = $true }
+    else { $entry | Add-Member -NotePropertyName 'autoUpdate' -NotePropertyValue $true }
+    return $Settings
+}
+
+# 얇은 I/O 래퍼: 사용자 전역 settings.json(%USERPROFILE%\.claude\settings.json, 테스트는
+# 가짜 AskHome 아래)을 읽어 병합하고 BOM 없는 UTF-8 로 다시 쓴다. 파일/디렉터리가 없으면
+# 새로 만든다. 기존 다른 설정(permissions, 다른 마켓플레이스 등)은 그대로 보존.
+function Enable-MarketplaceAutoUpdate {
+    param([Parameter(Mandatory)][string]$SettingsPath, [Parameter(Mandatory)][string]$MarketplaceName)
+    $settings = $null
+    if (Test-Path $SettingsPath) {
+        $text = [IO.File]::ReadAllText($SettingsPath)
+        if ($text.Trim()) { $settings = $text | ConvertFrom-Json }
+    }
+    $settings = Merge-MarketplaceAutoUpdateSettings -Settings $settings -MarketplaceName $MarketplaceName
+    New-Item -ItemType Directory -Force -Path (Split-Path $SettingsPath -Parent) | Out-Null
+    Set-Utf8NoBomFile -Path $SettingsPath -Content ($settings | ConvertTo-Json -Depth 20)
 }
 
 function Set-ClaudeFirstRunDone {
@@ -334,4 +384,140 @@ function Get-AskExitCodeFromLines {
         if ("$line" -match '^##ASK_EXIT=(-?\d+)$') { $code = [int]$Matches[1] }
     }
     return $code
+}
+
+# ============ 10단계(목적별 작업 팩) 공용 함수 — 순수 함수 위주, tests/ 에서 직접 호출 ============
+
+# -PacksSource(로컬 경로/깃헙 override) 는 -ApiBase 와 같은 이유로 테스트 모드에서만 허용한다
+# — 배포본에서 카탈로그·마켓플레이스 출처를 임의로 바꿀 수 있는 통로가 되면 안 된다.
+function Test-PacksSourceAllowed {
+    param([string]$Override)
+    if (-not $Override -or -not $Override.Trim()) { return $true }
+    return ($env:ASK_TEST_MODE -eq '1')
+}
+
+# 순수: packs.json 텍스트 → 객체 배열.
+# 주의: PowerShell 5.1 의 ConvertFrom-Json 은 배열 결과를 파이프라인에 "낱개로 안 풀기"
+# 표시를 달아 내보낸다 — 그 뒤에 @(...) 로 감싸면 그 표시가 통째로 또 다른 바깥 배열 1개에
+# 담겨 이중 래핑된다(이 저장소에서 실측: 5개짜리 packs.json 을 @(... | ConvertFrom-Json) 으로
+# 읽으면 .Count 가 5가 아니라 1로 나옴 — 안의 진짜 5개짜리 배열이 그 "1개" 자리에 숨어있는
+# 것). [Array] 캐스트는 그 표시를 무시하고 항상 올바른 평평한 배열을 만든다.
+function ConvertFrom-PacksJsonText {
+    param([Parameter(Mandatory)][string]$Json)
+    if (-not $Json -or -not $Json.Trim()) { return @() }
+    return [Array](ConvertFrom-Json -InputObject $Json)
+}
+
+# 순수: 마켓플레이스 소스("owner/repo" 또는 로컬 경로)에서 packs.json 을 받아올 raw URL.
+# 로컬 경로(드라이브 문자/UNC)면 네트워크를 안 쓴다는 뜻으로 $null.
+function Get-PacksCatalogRawUrl {
+    param([Parameter(Mandatory)][string]$Source)
+    if ($Source -match '^[A-Za-z]:[\\/]' -or $Source -match '^\\\\' -or $Source -match '^/') { return $null }
+    return "https://raw.githubusercontent.com/$Source/main/packs.json"
+}
+
+# 카탈로그 읽기: 로컬 경로면 그 폴더의 packs.json, 아니면 마켓플레이스 저장소의 raw URL을
+# 받아본다(실패하면 exe 안에 같이 담아둔 폴백으로). $Fetcher 는 테스트가 실제 네트워크 호출
+# 없이 성공/실패 양쪽 경로를 검증할 수 있게 하는 의존성 주입(ponytail: Mock 프레임워크 대신
+# 파라미터 하나로).
+function Get-PacksCatalog {
+    param(
+        [Parameter(Mandatory)][string]$Source,
+        [Parameter(Mandatory)][string]$FallbackPath,
+        [scriptblock]$Fetcher = { param($Url) (Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 8).Content }
+    )
+    $url = Get-PacksCatalogRawUrl -Source $Source
+    if ($null -eq $url) {
+        $localJsonPath = Join-Path $Source 'packs.json'
+        if (Test-Path $localJsonPath) {
+            return ConvertFrom-PacksJsonText -Json (Get-Content $localJsonPath -Raw)
+        }
+        return ConvertFrom-PacksJsonText -Json (Get-Content $FallbackPath -Raw)
+    }
+    try {
+        $text = & $Fetcher $url
+        return ConvertFrom-PacksJsonText -Json $text
+    } catch {
+        return ConvertFrom-PacksJsonText -Json (Get-Content $FallbackPath -Raw)
+    }
+}
+
+# 순수: 선택한 팩 id + 카탈로그 + "지금 설치된 플러그인 id 목록" → 설치/제거 계획.
+# 기본 팩(default:true)은 선택 목록에 없어도 항상 설치 대상에 들어가고 절대 제거 대상이
+# 안 된다. 그 외 팩은 "선택 안 됐고 + 지금 설치돼 있으면" 제거 대상(사용자가 재실행 때
+# 체크를 끈 경우).
+function Get-PacksInstallPlan {
+    param(
+        [Parameter(Mandatory)]$Catalog,
+        [string[]]$SelectedIds,
+        [string[]]$InstalledPluginIds
+    )
+    $selected = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($id in @($SelectedIds)) { if ($id) { [void]$selected.Add($id) } }
+    foreach ($p in @($Catalog)) { if ($p.default) { [void]$selected.Add($p.id) } }
+
+    $toInstall = @()
+    $toUninstall = @()
+    foreach ($p in @($Catalog)) {
+        $isSelected = $selected.Contains($p.id)
+        $isInstalled = @($InstalledPluginIds) -contains $p.plugin
+        if ($isSelected -and -not $isInstalled) { $toInstall += $p }
+        elseif (-not $isSelected -and -not $p.default -and $isInstalled) { $toUninstall += $p }
+    }
+    return [pscustomobject]@{ ToInstall = $toInstall; ToUninstall = $toUninstall }
+}
+
+# 순수: 선택된 팩들의 requires_keys 중 값이 실제로 주어진 것만 "쓸 목록"으로 추린다.
+# (선택 안 된 팩의 키, 또는 빈 값은 무시 — 선택 키는 비워둬도 됨)
+function Get-PackKeyWritePlan {
+    param(
+        [Parameter(Mandatory)]$Catalog,
+        [string[]]$SelectedIds,
+        [hashtable]$ProvidedKeys
+    )
+    $plan = @()
+    foreach ($p in @($Catalog)) {
+        if (@($SelectedIds) -notcontains $p.id) { continue }
+        foreach ($k in @($p.requires_keys)) {
+            if (-not $k -or -not $k.env) { continue }
+            $val = $ProvidedKeys[$k.env]
+            if ($val -and "$val".Trim()) {
+                $plan += [pscustomobject]@{ env = $k.env; value = "$val" }
+            }
+        }
+    }
+    # 콤마 연산자(,)로 반환 — 요소가 1개뿐이면 파워셸이 배열을 스칼라로 풀어버리는 문제
+    # (pipeline unrolling) 를 막는다. 호출부는 항상 배열(.Count 포함)을 받는다.
+    return ,$plan
+}
+
+# 계획(Get-PackKeyWritePlan)대로 실제로 저장한다. $Writer 를 주입받으므로 테스트는 진짜
+# Set-UserEnvVar(=잭의 진짜 레지스트리) 를 절대 호출하지 않고도 이 로직을 검증할 수 있다.
+function Save-PackKeys {
+    param(
+        [Parameter(Mandatory)]$Catalog,
+        [string[]]$SelectedIds,
+        [hashtable]$ProvidedKeys,
+        [scriptblock]$Writer = { param($Name, $Value) Set-UserEnvVar -Name $Name -Value $Value }
+    )
+    # 주의: Get-PackKeyWritePlan 은 이미 콤마 연산자로 안전하게 배열을 반환하므로 여기서
+    # @() 로 다시 감싸면 안 된다 — 이미 1개짜리 배열로 감싸진 결과를 @() 로 또 감싸면
+    # "배열 하나를 담은 배열"이 되어(이중 래핑) 요소가 다시 흩어진다(이 함수 작성 중 실측).
+    $plan = Get-PackKeyWritePlan -Catalog $Catalog -SelectedIds $SelectedIds -ProvidedKeys $ProvidedKeys
+    foreach ($item in $plan) { & $Writer $item.env $item.value }
+    return ,$plan
+}
+
+# 팩의 external_tools 항목 하나(@{winget=...; check=...}) 를 설치. 01/02/04 와 같은
+# winget 패턴 재사용. 이미 있으면(=check 명령이 있으면) winget 을 아예 안 부른다.
+function Install-PackExternalTool {
+    param([Parameter(Mandatory)]$Tool)
+    if (-not $Tool.check -or -not $Tool.winget) { return $false }
+    if (Test-CommandExists -Name $Tool.check) { return $true }
+    if (-not (Test-WingetAvailable)) { return $false }
+    $wingetArgs = @('install', '--id', $Tool.winget, '-e', '--silent', '--source', 'winget',
+        '--accept-package-agreements', '--accept-source-agreements')
+    & winget @wingetArgs | Out-Null
+    Update-SessionPath
+    return (Test-CommandExists -Name $Tool.check)
 }

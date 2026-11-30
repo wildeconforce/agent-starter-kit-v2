@@ -276,6 +276,218 @@ Describe 'Set-ClaudeFirstRunObject — 첫 실행 관문 미리 끝내기 (애�
     }
 }
 
+Describe 'Test-PacksSourceAllowed — -PacksSource 는 -ApiBase 와 같은 규칙(ASK_TEST_MODE=1 일 때만)' {
+    It '비워두면 허용(배포본 기본 마켓플레이스를 쓴다는 뜻)' {
+        Test-PacksSourceAllowed -Override '' | Should Be $true
+    }
+    It 'ASK_TEST_MODE=1 이면 허용' {
+        $old = $env:ASK_TEST_MODE
+        $env:ASK_TEST_MODE = '1'
+        try { Test-PacksSourceAllowed -Override 'C:\fake\packs-repo' | Should Be $true }
+        finally { $env:ASK_TEST_MODE = $old }
+    }
+    It 'ASK_TEST_MODE 이 아니면(배포본) 거부 — 카탈로그/마켓플레이스 출처를 임의로 바꾸는 통로가 되면 안 됨' {
+        $old = $env:ASK_TEST_MODE
+        $env:ASK_TEST_MODE = ''
+        try { Test-PacksSourceAllowed -Override 'C:\fake\packs-repo' | Should Be $false }
+        finally { $env:ASK_TEST_MODE = $old }
+    }
+}
+
+Describe 'ConvertFrom-PacksJsonText / Get-PacksCatalogRawUrl — packs.json 파싱 + 출처별 URL' {
+    It 'JSON 배열 텍스트를 객체 배열로' {
+        $arr = ConvertFrom-PacksJsonText -Json '[{"id":"a"},{"id":"b"}]'
+        $arr.Count | Should Be 2
+        $arr[1].id | Should Be 'b'
+    }
+    It '로컬 경로(드라이브 문자)면 URL 이 $null' {
+        Get-PacksCatalogRawUrl -Source 'C:\fake\packs-repo' | Should Be $null
+    }
+    It 'UNC 경로면 URL 이 $null' {
+        Get-PacksCatalogRawUrl -Source '\\server\share\packs-repo' | Should Be $null
+    }
+    It '"owner/repo" 형태면 raw.githubusercontent.com URL' {
+        Get-PacksCatalogRawUrl -Source 'wildeconforce/claude-packs' | Should Be 'https://raw.githubusercontent.com/wildeconforce/claude-packs/main/packs.json'
+    }
+}
+
+Describe 'Get-PacksCatalog — 로컬/네트워크 양쪽 경로 + 폴백 (실제 네트워크 호출 전혀 안 함)' {
+    $tmpDir = Join-Path $env:TEMP "agentkit-packs-catalog-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+    $fallbackPath = Join-Path $tmpDir 'fallback.json'
+    Set-Content -Path $fallbackPath -Value '[{"id":"fallback-pack"}]' -Encoding utf8
+
+    It '로컬 경로에 packs.json 이 있으면 그걸 씀(폴백 아님)' {
+        $localJsonPath = Join-Path $tmpDir 'packs.json'
+        Set-Content -Path $localJsonPath -Value '[{"id":"local-pack"}]' -Encoding utf8
+        $catalog = Get-PacksCatalog -Source $tmpDir -FallbackPath $fallbackPath
+        $catalog[0].id | Should Be 'local-pack'
+        Remove-Item $localJsonPath -Force
+    }
+    It '로컬 경로인데 packs.json 이 없으면 폴백을 씀' {
+        $emptyDir = Join-Path $tmpDir 'empty'
+        New-Item -ItemType Directory -Force -Path $emptyDir | Out-Null
+        $catalog = Get-PacksCatalog -Source $emptyDir -FallbackPath $fallbackPath
+        $catalog[0].id | Should Be 'fallback-pack'
+    }
+    It '깃헙 출처 + Fetcher 가 성공하면 받은 내용을 씀(실제 네트워크 호출 없이 주입)' {
+        $catalog = Get-PacksCatalog -Source 'wildeconforce/claude-packs' -FallbackPath $fallbackPath `
+            -Fetcher { param($Url) '[{"id":"live-pack"}]' }
+        $catalog[0].id | Should Be 'live-pack'
+    }
+    It '깃헙 출처 + Fetcher 가 실패하면(오프라인 등) 폴백을 씀' {
+        $catalog = Get-PacksCatalog -Source 'wildeconforce/claude-packs' -FallbackPath $fallbackPath `
+            -Fetcher { param($Url) throw '네트워크 없음(테스트)' }
+        $catalog[0].id | Should Be 'fallback-pack'
+    }
+
+    Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'Get-PacksInstallPlan — 선택/기본팩/이미 설치됨 조합으로 설치·제거 계획' {
+    $catalog = @(
+        [pscustomobject]@{ id = 'ask-basic'; plugin = 'ask-basic'; default = $true }
+        [pscustomobject]@{ id = 'ask-video'; plugin = 'ask-video'; default = $false }
+        [pscustomobject]@{ id = 'ask-web-design'; plugin = 'ask-web-design'; default = $false }
+    )
+    It '기본 팩은 선택 안 해도 설치 대상에 포함됨' {
+        $plan = Get-PacksInstallPlan -Catalog $catalog -SelectedIds @() -InstalledPluginIds @()
+        (@($plan.ToInstall | ForEach-Object { $_.id }) -contains 'ask-basic') | Should Be $true
+    }
+    It '선택한 팩만 설치 대상, 선택 안 한 팩은 설치 대상이 아님' {
+        $plan = Get-PacksInstallPlan -Catalog $catalog -SelectedIds @('ask-video') -InstalledPluginIds @()
+        $ids = @($plan.ToInstall | ForEach-Object { $_.id })
+        ($ids -contains 'ask-video') | Should Be $true
+        ($ids -contains 'ask-web-design') | Should Be $false
+    }
+    It '이미 설치된 선택 팩은 다시 설치 대상에 안 들어감(idempotent)' {
+        $plan = Get-PacksInstallPlan -Catalog $catalog -SelectedIds @('ask-video') -InstalledPluginIds @('ask-basic', 'ask-video')
+        $plan.ToInstall.Count | Should Be 0
+    }
+    It '전에 설치했다가 선택을 끈 팩(기본 아님)은 제거 대상' {
+        $plan = Get-PacksInstallPlan -Catalog $catalog -SelectedIds @() -InstalledPluginIds @('ask-basic', 'ask-video')
+        (@($plan.ToUninstall | ForEach-Object { $_.id }) -contains 'ask-video') | Should Be $true
+    }
+    It '기본 팩은 선택을 꺼도(원래 불가능하지만) 절대 제거 대상이 안 됨' {
+        $plan = Get-PacksInstallPlan -Catalog $catalog -SelectedIds @() -InstalledPluginIds @('ask-basic')
+        (@($plan.ToUninstall | ForEach-Object { $_.id }) -contains 'ask-basic') | Should Be $false
+    }
+}
+
+Describe 'Get-PackKeyWritePlan / Save-PackKeys — 선택된 팩의 키만, 값이 있을 때만, 레지스트리는 주입된 Writer로만' {
+    $catalog = @(
+        [pscustomobject]@{
+            id = 'ask-coupang-partners'; plugin = 'ask-coupang-partners'; default = $false
+            requires_keys = @(
+                [pscustomobject]@{ env = 'COUPANG_ACCESS_KEY'; label = 'Access Key'; optional = $false }
+                [pscustomobject]@{ env = 'COUPANG_SECRET_KEY'; label = 'Secret Key'; optional = $false }
+            )
+        }
+        [pscustomobject]@{ id = 'ask-video'; plugin = 'ask-video'; default = $false; requires_keys = @() }
+    )
+    It '선택된 팩의 키만, 값이 있는 것만 계획에 들어감' {
+        $plan = Get-PackKeyWritePlan -Catalog $catalog -SelectedIds @('ask-coupang-partners') `
+            -ProvidedKeys @{ COUPANG_ACCESS_KEY = 'AAA111'; COUPANG_SECRET_KEY = '' }
+        $plan.Count | Should Be 1
+        $plan[0].env | Should Be 'COUPANG_ACCESS_KEY'
+        $plan[0].value | Should Be 'AAA111'
+    }
+    It '선택 안 된 팩의 키는 값이 있어도 무시됨' {
+        $plan = Get-PackKeyWritePlan -Catalog $catalog -SelectedIds @('ask-video') `
+            -ProvidedKeys @{ COUPANG_ACCESS_KEY = 'AAA111' }
+        $plan.Count | Should Be 0
+    }
+    It 'Save-PackKeys 는 주입된 Writer 로만 쓰고, 진짜 Set-UserEnvVar(레지스트리)는 절대 안 부름' {
+        # $captured 는 It 블록 지역변수가 아니라 스크립트 스코프로 선언 — Writer 스크립트블록이
+        # 호출될 때(& $Writer)도 같은 변수를 보게 하려고(지역 변수면 서로 다른 변수가 됨).
+        $script:captured = @()
+        $plan = Save-PackKeys -Catalog $catalog -SelectedIds @('ask-coupang-partners') `
+            -ProvidedKeys @{ COUPANG_ACCESS_KEY = 'AAA111'; COUPANG_SECRET_KEY = 'BBB222' } `
+            -Writer { param($Name, $Value) $script:captured += "$Name=$Value" }
+        $captured = $script:captured
+        $captured.Count | Should Be 2
+        ($captured -join ',') | Should Match 'COUPANG_ACCESS_KEY=AAA111'
+        ($captured -join ',') | Should Match 'COUPANG_SECRET_KEY=BBB222'
+        $plan.Count | Should Be 2
+    }
+}
+
+Describe 'Install-PackExternalTool — 이미 있으면 winget 을 전혀 안 부름' {
+    It 'check 명령이 이미 있으면(예: git) winget 호출 없이 true' {
+        Install-PackExternalTool -Tool ([pscustomobject]@{ winget = 'Git.Git'; check = 'git' }) | Should Be $true
+    }
+    It 'winget/check 필드가 없으면 false' {
+        Install-PackExternalTool -Tool ([pscustomobject]@{ winget = ''; check = '' }) | Should Be $false
+    }
+}
+
+Describe 'Merge-MarketplaceAutoUpdateSettings — extraKnownMarketplaces.<이름>.autoUpdate 만 추가(팩 저장소 CONTRACT.md 실측 스키마)' {
+    It '빈 설정에서 마켓플레이스 항목 + autoUpdate:true 를 만든다' {
+        $merged = Merge-MarketplaceAutoUpdateSettings -Settings $null -MarketplaceName 'wildeconforce-packs'
+        $merged.extraKnownMarketplaces.'wildeconforce-packs'.autoUpdate | Should Be $true
+    }
+    It 'marketplace add 가 막 만든 상태(source 만 있고 autoUpdate 없음)를 보존하며 autoUpdate 만 추가' {
+        $existing = '{"extraKnownMarketplaces":{"wildeconforce-packs":{"source":{"source":"directory","path":"C:\\x"}}}}' | ConvertFrom-Json
+        $merged = Merge-MarketplaceAutoUpdateSettings -Settings $existing -MarketplaceName 'wildeconforce-packs'
+        $merged.extraKnownMarketplaces.'wildeconforce-packs'.source.path | Should Be 'C:\x'
+        $merged.extraKnownMarketplaces.'wildeconforce-packs'.autoUpdate | Should Be $true
+    }
+    It '다른 마켓플레이스 항목·다른 설정 키는 그대로 보존' {
+        $existing = '{"someOtherKey":1,"extraKnownMarketplaces":{"other-mp":{"source":{"source":"github","repo":"x/y"},"autoUpdate":false}}}' | ConvertFrom-Json
+        $merged = Merge-MarketplaceAutoUpdateSettings -Settings $existing -MarketplaceName 'wildeconforce-packs'
+        $merged.someOtherKey | Should Be 1
+        $merged.extraKnownMarketplaces.'other-mp'.autoUpdate | Should Be $false
+        $merged.extraKnownMarketplaces.'wildeconforce-packs'.autoUpdate | Should Be $true
+    }
+    It '이미 autoUpdate:true 면 그대로(두 번 돌려도 같은 결과)' {
+        $once = Merge-MarketplaceAutoUpdateSettings -Settings $null -MarketplaceName 'wildeconforce-packs'
+        $twice = Merge-MarketplaceAutoUpdateSettings -Settings $once -MarketplaceName 'wildeconforce-packs'
+        $twice.extraKnownMarketplaces.'wildeconforce-packs'.autoUpdate | Should Be $true
+    }
+}
+
+Describe 'Enable-MarketplaceAutoUpdate — 파일 왕복(스크래치 임시 파일만, 진짜 ~/.claude 아님) + BOM 없음' {
+    It '파일이 없으면 새로 만들고, 있으면 다른 내용 보존하며 autoUpdate 만 추가' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) "ask-mp-autoupdate-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        try {
+            $settingsPath = Join-Path $dir 'settings.json'
+            Set-Utf8NoBomFile -Path $settingsPath -Content '{"permissions":{"deny":["Read(~/.ssh/**)"]}}'
+            Enable-MarketplaceAutoUpdate -SettingsPath $settingsPath -MarketplaceName 'wildeconforce-packs'
+            $bytes = [IO.File]::ReadAllBytes($settingsPath)
+            ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) | Should Be $false
+            $result = [IO.File]::ReadAllText($settingsPath) | ConvertFrom-Json
+            $result.permissions.deny[0] | Should Be 'Read(~/.ssh/**)'
+            $result.extraKnownMarketplaces.'wildeconforce-packs'.autoUpdate | Should Be $true
+        } finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+Describe 'installer/templates/packs-fallback.json — 팩 저장소 실물 packs.json 과 같은 id/plugin (CONTRACT.md §2 표)' {
+    $fallbackPath = Join-Path $PSScriptRoot '..\installer\templates\packs-fallback.json'
+    $catalog = ConvertFrom-PacksJsonText -Json (Get-Content $fallbackPath -Raw)
+    $expected = @{
+        basic    = 'ask-basic'
+        video    = 'ask-video'
+        shopping = 'ask-shopping-shorts'
+        coupang  = 'ask-coupang-partners'
+        web      = 'ask-web-design'
+    }
+    It '5개 팩 전부 있음' { $catalog.Count | Should Be 5 }
+    foreach ($id in $expected.Keys) {
+        It "id '$id' 의 plugin 은 '$($expected[$id])'" {
+            $match = $catalog | Where-Object { $_.id -eq $id }
+            $match | Should Not Be $null
+            $match.plugin | Should Be $expected[$id]
+        }
+    }
+    It 'basic 만 default:true' {
+        $defaults = @($catalog | Where-Object { $_.default })
+        $defaults.Count | Should Be 1
+        $defaults[0].id | Should Be 'basic'
+    }
+}
+
 Describe 'Set-ClaudeFirstRunDone — 파일 왕복 + 원본 백업' {
     It '기존 파일을 백업하고, 다시 읽었을 때 값이 살아 있다' {
         $dir = Join-Path ([IO.Path]::GetTempPath()) "ask-frd-$([guid]::NewGuid().ToString('N'))"

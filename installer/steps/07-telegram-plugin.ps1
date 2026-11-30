@@ -19,11 +19,15 @@ if (-not (Test-CommandExists -Name 'claude')) {
 # 2-6 수정: 문자열 비교(✔ enabled) 는 다른 플러그인이 켜져 있어도 참이 되거나, 콘솔
 # 인코딩/언어에 따라 영영 거짓이 될 수 있다 — `claude plugin list --json` 으로 이 플러그인의
 # id 를 정확히 찾아 enabled 필드만 본다.
+# (12-01 수정: PowerShell 5.1 의 ConvertFrom-Json 은 배열 결과를 "안 풀기" 표시로 내보내서
+# @(...) 로 감싸면 이중 래핑돼 설치된 플러그인이 1개 초과일 때 전부 못 찾게 되는 버그가
+# 있었다(실측 — 설치된 플러그인 5개인데 .Count=1, Where-Object 매치 실패) — [Array] 캐스트로
+# 교체. 목적별 작업 팩(10-packs.ps1) 작업 중 발견.)
 function Test-TelegramPluginEnabled {
     try {
         $json = & claude plugin list --json 2>$null
         if (-not $json) { return $false }
-        $plugins = @($json | ConvertFrom-Json)
+        $plugins = [Array]($json | ConvertFrom-Json)
         $match = $plugins | Where-Object { $_.id -eq $PLUGIN_ID } | Select-Object -First 1
         return [bool]($match -and $match.enabled)
     } catch { return $false }

@@ -212,6 +212,64 @@ Describe '09-launcher-autostart.ps1 — 실행기가 작업 폴더 밖에 있고
     }
 }
 
+Describe '09-launcher-autostart.ps1 — 비상 정지(STOP) 플래그' {
+    $askHome = Join-Path $scratchRoot ("stop-$([Guid]::NewGuid().ToString('N'))")
+    New-Item -ItemType Directory -Force -Path $askHome | Out-Null
+
+    $asciiLogDir = Join-Path $env:TEMP "agentkit-v2-pester-stop-log-$([Guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force -Path $asciiLogDir | Out-Null
+    $fakeBinDir = Join-Path $askHome 'fakebin'
+    New-Item -ItemType Directory -Force -Path $fakeBinDir | Out-Null
+    $echoLog = Join-Path $asciiLogDir 'claude-args-seen.txt'
+    $fakeClaudeCmd = Join-Path $fakeBinDir 'claude.cmd'
+    Set-Content -Path $fakeClaudeCmd -Value "@echo off`r`necho CALLED > `"$echoLog`"`r`n" -Encoding ascii
+
+    $launcherDir = Join-Path $askHome 'AppData\Local\AgentStarterKit'
+    $launcherPath = Join-Path $launcherDir 'start-agent.cmd'
+    $stopFlagPath = Join-Path $launcherDir 'STOP'
+
+    $oldPath = $env:Path
+    try {
+        $env:Path = "$fakeBinDir;$oldPath"
+        & powershell -NoProfile -File (Join-Path $stepsDir '09-launcher-autostart.ps1') -AskHome $askHome 2>&1 | Out-Null
+
+        It '평소에는(STOP 없음) 실행기가 claude 를 부름' {
+            if (Test-Path $echoLog) { Remove-Item $echoLog -Force }
+            & $launcherPath
+            $echoLog | Should Exist
+        }
+
+        It 'STOP 파일을 만들면 실행기가 claude 를 부르지 않고 안내만 하고 끝남(exit 0)' {
+            Remove-Item $echoLog -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force -Path $launcherDir | Out-Null
+            Set-Content -Path $stopFlagPath -Value 'stop' -Encoding ascii
+            $out = & $launcherPath
+            $exitCode = $LASTEXITCODE
+            $exitCode | Should Be 0
+            $echoLog | Should Not Exist
+            ($out -join "`n") | Should Match '비상 정지'
+        }
+
+        It 'STOP 파일을 지우면 다시 정상 동작' {
+            Remove-Item $stopFlagPath -Force -ErrorAction SilentlyContinue
+            Remove-Item $echoLog -Force -ErrorAction SilentlyContinue
+            & $launcherPath
+            $echoLog | Should Exist
+        }
+
+        It '옛 버전(STOP 체크 마커 없음) 실행기는 "이미 준비됨"으로 치지 않고 다시 생성해 업그레이드함' {
+            Set-Content -Path $launcherPath -Value "@echo off`r`necho old version, no stop check`r`n" -Encoding ascii
+            $out = & powershell -NoProfile -File (Join-Path $stepsDir '09-launcher-autostart.ps1') -AskHome $askHome 2>&1
+            ($out -join "`n") | Should Not Match '이미 준비됨'
+            (Get-Content $launcherPath -Raw) | Should Match 'ASK_STOP_CHECK_V1'
+        }
+    } finally {
+        $env:Path = $oldPath
+        Remove-Item $askHome -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $asciiLogDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 Describe 'install.ps1 -StepsOnly — GUI 가 페이지별로 일부 단계만 돌릴 때 쓰는 필터' {
     $installScript = Join-Path $stepsDir '..\install.ps1'
     It '지정한 단계만 실행하고 나머지는 건드리지 않음' {

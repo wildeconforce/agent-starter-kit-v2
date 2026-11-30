@@ -1,0 +1,84 @@
+[
+  {
+    "id": "basic",
+    "plugin": "ask-basic",
+    "name": "기본 · 전원",
+    "desc": "팩 관리, 매일 활동 보고, 비상 정지, 파일 정리, 웹 조사, 한국어 글쓰기 — 누구나 설치",
+    "default": true,
+    "requires_keys": [],
+    "external_tools": []
+  },
+  {
+    "id": "video",
+    "plugin": "ask-video",
+    "name": "영상 제작",
+    "desc": "대본부터 업로드까지 쇼츠/롱폼 제작 체크리스트 — ffmpeg·윈도우 내장 TTS로 키 없이도 동작",
+    "default": false,
+    "requires_keys": [
+      {
+        "env": "ELEVENLABS_API_KEY",
+        "label": "ElevenLabs 음성 API 키 (더 자연스러운 TTS, 선택)",
+        "how_to_get": "https://elevenlabs.io 가입 → Profile → API Key. 키가 없으면 윈도우 내장 음성(System.Speech)으로 자동 대체됩니다.",
+        "optional": true
+      }
+    ],
+    "external_tools": [
+      {
+        "winget": "Gyan.FFmpeg",
+        "check": "ffmpeg"
+      }
+    ]
+  },
+  {
+    "id": "shopping",
+    "plugin": "ask-shopping-shorts",
+    "name": "쇼핑 쇼츠",
+    "desc": "상품 사진으로 세로 영상 + 가격·후기 자막 + 광고 고지 문구 — 유튜브/인스타 템플릿",
+    "default": false,
+    "requires_keys": [
+      {
+        "env": "ELEVENLABS_API_KEY",
+        "label": "ElevenLabs 음성 API 키 (더 자연스러운 TTS, 선택)",
+        "how_to_get": "https://elevenlabs.io 가입 → Profile → API Key. 키가 없으면 윈도우 내장 음성(System.Speech)으로 자동 대체됩니다.",
+        "optional": true
+      }
+    ],
+    "external_tools": [
+      {
+        "winget": "Gyan.FFmpeg",
+        "check": "ffmpeg"
+      }
+    ]
+  },
+  {
+    "id": "coupang",
+    "plugin": "ask-coupang-partners",
+    "name": "쿠팡 파트너스",
+    "desc": "제휴 링크 안내, 공정위 대가성 문구, 블로그 포스트 템플릿 — API 없이도 수동 링크로 바로 시작",
+    "default": false,
+    "requires_keys": [
+      {
+        "env": "COUPANG_ACCESS_KEY",
+        "label": "쿠팡 파트너스 Open API Access Key (선택, 누적 매출 15만원 이상 + 최종승인 후에만 발급됨)",
+        "how_to_get": "https://partners.coupang.com → 이용 가이드 → Open API. 최종승인 전에는 발급 버튼 자체가 비활성화되어 있습니다 — 그 전까지는 파트너스 사이트에서 링크를 직접 만들면 됩니다.",
+        "optional": true
+      },
+      {
+        "env": "COUPANG_SECRET_KEY",
+        "label": "쿠팡 파트너스 Open API Secret Key (선택, Access Key와 함께 발급)",
+        "how_to_get": "https://partners.coupang.com → 이용 가이드 → Open API (Access Key와 같은 화면에서 발급)",
+        "optional": true
+      }
+    ],
+    "external_tools": []
+  },
+  {
+    "id": "web",
+    "plugin": "ask-web-design",
+    "name": "웹 디자인",
+    "desc": "한국어 우선 랜딩페이지/홈페이지 설계와 배포 체크리스트 — 모바일 · 접근성 · 성능",
+    "default": false,
+    "requires_keys": [],
+    "external_tools": []
+  }
+]

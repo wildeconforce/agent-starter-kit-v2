@@ -13,7 +13,12 @@
   쓴다 — 더 간단하고 관리자 권한이 전혀 필요 없다. 이걸로 4-3(72시간 제한)·4-4(공백 경로
   인용) 문제도 같이 없어진다(작업 스케줄러 자체를 안 쓰므로).
    4-5 수정: 작업 폴더는 바탕화면이 아니라 홈 바로 밑(08 참고, OneDrive 백업 회피) —
-  바탕화면에는 바로가기만 둔다.)
+  바탕화면에는 바로가기만 둔다.
+   비상 정지(STOP 플래그, 팩 기능과 함께 추가): 실행기는 시작하기 전에
+  %LOCALAPPDATA%\AgentStarterKit\STOP 파일이 있는지 본다. 있으면 클로드를 켜지 않고
+  한국어 안내만 띄우고 즉시 끝난다 — 폭주하는 세션을 PC 재부팅 없이 멈추는 비상 버튼.
+  이미 만들어진 실행기에 이 체크가 없으면(= 이 기능 추가 전 버전) 새로 만들어서
+  업그레이드한다 — 그래서 "이미 준비됨" 판정에 마커 문자열 확인이 들어간다.)
 #>
 param(
     [string]$AskHome,
@@ -26,6 +31,7 @@ if (-not $AskHome) { $AskHome = Get-AskHome }
 $workspace = Join-Path $AskHome '내-에이전트'
 $launcherDir = Join-Path (Get-AskLocalAppData -AskHome $AskHome) 'AgentStarterKit'
 $launcherPath = Join-Path $launcherDir 'start-agent.cmd'
+$stopFlagPath = Join-Path $launcherDir 'STOP'
 $startupFolder = Get-AskStartupFolder -AskHome $AskHome
 $startupShortcut = Join-Path $startupFolder '내 에이전트 시작.cmd'
 $desktopFolder = Get-AskDesktop -AskHome $AskHome
@@ -46,7 +52,10 @@ if ($DryRun) {
     Write-StepLog -Message '클로드 첫 실행 설정 완료(작업 폴더 신뢰 표시)'
 }
 
-$launcherExists = Test-Path $launcherPath
+$STOP_CHECK_MARKER = 'ASK_STOP_CHECK_V1'
+# 마커 문자열까지 확인 — 이 기능 추가 전에 만들어진 실행기는 "이미 있음"으로 치지 않고
+# 다시 만들어서 STOP 체크를 넣어준다(업그레이드).
+$launcherExists = (Test-Path $launcherPath) -and ((Get-Content $launcherPath -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape($STOP_CHECK_MARKER))
 $startupExists = Test-Path $startupShortcut
 $desktopExists = Test-Path $desktopShortcut
 
@@ -74,10 +83,17 @@ if (-not $launcherExists) {
     $claudeExe = $claudeCmd.Source
     $cmdLines = @(
         '@echo off'
+        "rem $STOP_CHECK_MARKER"
         'chcp 65001 >nul'
+        "if exist ""$stopFlagPath"" goto askstop"
         "cd /d ""$workspace"""
         """$claudeExe"" $CLAUDE_ARGS"
         'if errorlevel 1 pause'
+        'goto :eof'
+        ':askstop'
+        'echo 비상 정지 파일이 있어 에이전트를 시작하지 않습니다.'
+        "echo 다시 시작하려면 이 파일을 지우세요: ""$stopFlagPath"""
+        'exit /b 0'
     )
     # 한글 경로/문구가 들어가므로 BOM 없는 UTF-8 + chcp 65001 조합으로 저장(4-1 수정).
     Set-Utf8NoBomFile -Path $launcherPath -Content (($cmdLines -join "`r`n") + "`r`n")

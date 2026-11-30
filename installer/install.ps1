@@ -1,7 +1,7 @@
 ﻿<#
 .SYNOPSIS
   에이전트 스타터팩 v2 — 원클릭 설치기 오케스트레이터.
-  installer/steps/ 의 9단계를 순서대로 실행. 각 단계는 자체적으로 "이미 됐나?" 를
+  installer/steps/ 의 10단계를 순서대로 실행. 각 단계는 자체적으로 "이미 됐나?" 를
   체크해서 건너뛰므로, 중간에 끊겨도 다시 실행하면 이어서 진행된다(resume).
 
   (7-3 수정: 예전엔 "완료한 단계 목록"을 별도 진행 파일에 저장해두고 그 목록에 있으면
@@ -22,13 +22,23 @@
 
 .PARAMETER StepsOnly
   쉼표로 구분한 단계 이름만 실행(예: '01-git,02-vscode'). GUI 가 페이지별로
-  일부 단계만 돌릴 때 씀. 비우면 9단계 전부.
+  일부 단계만 돌릴 때 씀. 비우면 10단계 전부.
+
+.PARAMETER PacksSelected
+  10단계(목적별 작업 팩)용 — 쉼표로 구분한 팩 id 목록(예: 'ask-basic,ask-video').
+  안 주면 그 단계가 GUI 가 남겨둔 packs-selected.json 또는 기본 팩만으로 진행.
+
+.PARAMETER PacksSource
+  10단계 카탈로그/마켓플레이스 출처를 로컬 경로나 다른 깃헙 저장소로 바꿈 —
+  ASK_TEST_MODE=1 일 때만 허용(-ApiBase 와 같은 규칙).
 #>
 param(
     [string]$BotToken,
     [string]$ApiBase,
     [string]$AskHome,
     [string]$StepsOnly,
+    [string]$PacksSelected,
+    [string]$PacksSource,
     [switch]$DryRun
 )
 
@@ -50,6 +60,7 @@ $steps = @(
     @{ Name = '07-telegram-plugin'; Script = '07-telegram-plugin.ps1'; ExtraParams = @{} }
     @{ Name = '08-workspace'; Script = '08-workspace.ps1'; ExtraParams = @{ AskHome = $AskHome } }
     @{ Name = '09-launcher-autostart'; Script = '09-launcher-autostart.ps1'; ExtraParams = @{ AskHome = $AskHome } }
+    @{ Name = '10-packs'; Script = '10-packs.ps1'; ExtraParams = @{ AskHome = $AskHome; PacksSelected = $PacksSelected; PacksSource = $PacksSource } }
 )
 
 if ($StepsOnly) {

@@ -5,24 +5,38 @@
   스크립트에 있고 이 GUI 는 껍데기(ponytail: 새 의존성 없이 .NET WinForms 재사용).
 
   페이지: 시작 → 설치 진행(로그) → 클로드 로그인 → 텔레그램 봇 만들기 →
-         확인 코드 보내기(자동 페어링 + 등록 확인) → 완료.
+         확인 코드 보내기(자동 페어링 + 등록 확인) → 목적별 작업 팩 → 완료.
 
   실행: powershell -NoProfile -ExecutionPolicy Bypass -File gui.ps1
+  (팩 관리로 바로 열기: exe 는 -Packs 인자. 소스 직접 실행은 항상 처음 페이지부터.)
 #>
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
-# exe 로 빌드될 때는 build-exe.ps1 이 만든 부트스트랩 블록이 이 변수를 먼저 설정해둔다
-# (압축 해제된 위치). 소스에서 바로 실행할 때는 여기서 옛날처럼 계산한다.
+# exe 로 빌드될 때는 build-exe.ps1 이 만든 부트스트랩 블록이 이 변수들을 먼저 설정해둔다
+# (압축 해제된 위치, -Packs 로 열었는지). 소스에서 바로 실행할 때는 여기서 옛날처럼 계산한다.
 if (-not $installerRoot) { $installerRoot = Split-Path $PSScriptRoot -Parent }
+if (-not $AskStartPage) { $AskStartPage = 'start' }
 $stepsDir = Join-Path $installerRoot 'steps'
 $installScript = Join-Path $installerRoot 'install.ps1'
 . (Join-Path $stepsDir '_common.ps1')
 
 $workspace = Join-Path (Get-AskHome) '내-에이전트'
 $launcherPath = Join-Path (Join-Path (Get-AskLocalAppData) 'AgentStarterKit') 'start-agent.cmd'
+
+# 목적별 작업 팩 카탈로그 — 설치기 exe 에 같이 담긴 폴백(기본값으로는 이것만으로 화면을
+# 그린다; 실제 설치/최신화는 10-packs.ps1 이 마켓플레이스에서 직접 받는다). 재실행 때는
+# 전에 고른 체크 상태도 같이 보여준다(팩 관리).
+$packsFallbackPath = Join-Path $installerRoot 'templates\packs-fallback.json'
+$packsCatalog = @()
+try { if (Test-Path $packsFallbackPath) { $packsCatalog = ConvertFrom-PacksJsonText -Json (Get-Content $packsFallbackPath -Raw) } } catch {}
+$packsExistingSelection = @()
+try {
+    $packsSelectionPath = Join-Path (Get-AskHome) '.claude\packs-selected.json'
+    if (Test-Path $packsSelectionPath) { $packsExistingSelection = ConvertFrom-PacksJsonText -Json (Get-Content $packsSelectionPath -Raw) }
+} catch {}
 
 # ---------- 7-1 수정: 종료코드 판정 로직을 함수로 빼서 창 없이도 테스트할 수 있게 ----------
 # (Get-AskExitCodeFromLines 는 installer/steps/_common.ps1 에 있음 — tests/common.Tests.ps1 에서
@@ -153,7 +167,7 @@ $btnLogNext.Size = New-Object System.Drawing.Size(120, 36)
 $pLog.Controls.Add($btnLogNext)
 
 $btnStart.Add_Click({
-    Show-Page -Key 'log' -Title '1/5 — 기본 도구 설치 중...'
+    Show-Page -Key 'log' -Title '1/6 — 기본 도구 설치 중...'
     $job = Start-Job -ScriptBlock {
         param($script)
         try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
@@ -215,7 +229,7 @@ function Test-ClaudeLoggedInGui {
 }
 
 $btnLogNext.Add_Click({
-    Show-Page -Key 'login' -Title '2/5 — 클로드 로그인'
+    Show-Page -Key 'login' -Title '2/6 — 클로드 로그인'
     if (Test-ClaudeLoggedInGui) {
         $lblLoginStatus.Text = '이미 로그인돼 있습니다.'
         $btnLoginNext.Enabled = $true
@@ -279,7 +293,7 @@ $btnTelegramNext.Size = New-Object System.Drawing.Size(120, 36)
 $pTelegram.Controls.Add($btnTelegramNext)
 
 $btnLoginNext.Add_Click({
-    Show-Page -Key 'telegram' -Title '3/5 — 텔레그램 봇 연결'
+    Show-Page -Key 'telegram' -Title '3/6 — 텔레그램 봇 연결'
 })
 $btnOpenBotFather.Add_Click({ Start-Process 'https://t.me/BotFather' })
 
@@ -339,6 +353,84 @@ $btnValidateToken.Add_Click({
     }
 })
 
+# ================= 페이지 5: 목적별 작업 팩 (잭 12-01 지시 — 핵심 차별점) =================
+# installer/templates/packs-fallback.json 을 화면에 보여주고(기본 팩은 항상 체크+비활성화),
+# 선택과 키 입력값은 10-packs.ps1 에 그대로 넘긴다 — 실제 설치/카탈로그 갱신은 그 단계가
+# claude plugin marketplace 로 직접 한다(이 GUI 는 네트워크를 안 탐).
+$pPacks = New-Page -Key 'packs'
+$lblPacksIntro = New-Object System.Windows.Forms.Label
+$lblPacksIntro.Location = New-Object System.Drawing.Point(0, 0)
+$lblPacksIntro.Size = New-Object System.Drawing.Size(580, 34)
+$lblPacksIntro.Text = '무엇을 하고 싶으세요? 필요한 팩만 고르세요(기본 팩은 항상 켜져 있습니다).'
+$pPacks.Controls.Add($lblPacksIntro)
+
+$packsScroll = New-Object System.Windows.Forms.Panel
+$packsScroll.Location = New-Object System.Drawing.Point(0, 38)
+$packsScroll.Size = New-Object System.Drawing.Size(580, 240)
+$packsScroll.AutoScroll = $true
+$packsScroll.BorderStyle = 'FixedSingle'
+$pPacks.Controls.Add($packsScroll)
+
+$script:packCheckboxes = @{}
+$script:packKeyBoxes = @{}
+$packsYPos = 6
+foreach ($pack in $packsCatalog) {
+    $cb = New-Object System.Windows.Forms.CheckBox
+    $cb.Location = New-Object System.Drawing.Point(6, $packsYPos)
+    $cb.Size = New-Object System.Drawing.Size(540, 20)
+    $cb.Text = "$($pack.name) — $($pack.desc)"
+    $cb.Checked = ([bool]$pack.default) -or (@($packsExistingSelection) -contains $pack.id)
+    $cb.Enabled = -not [bool]$pack.default
+    $packsScroll.Controls.Add($cb)
+    $script:packCheckboxes[$pack.id] = $cb
+    $packsYPos += 24
+
+    foreach ($k in @($pack.requires_keys)) {
+        if (-not $k) { continue }
+        $optionalText = if ($k.optional) { ' (선택, 비워도 됨)' } else { '' }
+        $lblKey = New-Object System.Windows.Forms.Label
+        $lblKey.Location = New-Object System.Drawing.Point(26, $packsYPos)
+        $lblKey.Size = New-Object System.Drawing.Size(160, 20)
+        $lblKey.Text = "$($k.label)$optionalText"
+        $packsScroll.Controls.Add($lblKey)
+
+        $txtKey = New-Object System.Windows.Forms.TextBox
+        $txtKey.Location = New-Object System.Drawing.Point(190, ($packsYPos - 2))
+        $txtKey.Size = New-Object System.Drawing.Size(220, 22)
+        $txtKey.UseSystemPasswordChar = $true
+        $packsScroll.Controls.Add($txtKey)
+        $script:packKeyBoxes[$k.env] = $txtKey
+
+        if ($k.how_to_get) {
+            $lnkHow = New-Object System.Windows.Forms.LinkLabel
+            $lnkHow.Location = New-Object System.Drawing.Point(416, $packsYPos)
+            $lnkHow.Size = New-Object System.Drawing.Size(80, 20)
+            $lnkHow.Text = '받는 법'
+            $howUrl = "$($k.how_to_get)"
+            $lnkHow.Add_Click({ Start-Process $howUrl }.GetNewClosure())
+            $packsScroll.Controls.Add($lnkHow)
+        }
+        $packsYPos += 26
+    }
+    $packsYPos += 4
+}
+
+$lblPacksStatus = New-Object System.Windows.Forms.Label
+$lblPacksStatus.Location = New-Object System.Drawing.Point(0, 284)
+$lblPacksStatus.Size = New-Object System.Drawing.Size(440, 36)
+$lblPacksStatus.Text = '키는 이 PC의 사용자 환경변수로만 저장됩니다 — 어디로도 전송되지 않습니다.'
+$pPacks.Controls.Add($lblPacksStatus)
+
+$btnPacksInstall = New-Object System.Windows.Forms.Button
+$btnPacksInstall.Text = '선택한 대로 설치'
+$btnPacksInstall.Location = New-Object System.Drawing.Point(440, 285)
+$btnPacksInstall.Size = New-Object System.Drawing.Size(140, 36)
+$pPacks.Controls.Add($btnPacksInstall)
+
+$btnTelegramNext.Add_Click({
+    Show-Page -Key 'packs' -Title '4/6 — 무엇을 하고 싶으세요?'
+})
+
 # ================= 페이지 6: 완료 =================
 $pDone = New-Page -Key 'done'
 $lblDone = New-Object System.Windows.Forms.Label
@@ -377,7 +469,7 @@ $btnFirstRun.Add_Click({
     if (Test-Path $launcherPath) {
         Start-Process -FilePath $launcherPath -WorkingDirectory $workspace
     } else {
-        [System.Windows.Forms.MessageBox]::Show('실행기를 아직 찾을 수 없습니다 — 4/5 단계가 끝났는지 확인해주세요.', '에이전트 스타터팩 v2') | Out-Null
+        [System.Windows.Forms.MessageBox]::Show('실행기를 아직 찾을 수 없습니다 — 5/6 단계가 끝났는지 확인해주세요.', '에이전트 스타터팩 v2') | Out-Null
     }
 })
 
@@ -388,24 +480,52 @@ $btnFinish.Size = New-Object System.Drawing.Size(120, 36)
 $pDone.Controls.Add($btnFinish)
 $btnFinish.Add_Click({ $form.Close() })
 
-$btnTelegramNext.Add_Click({
-    Show-Page -Key 'done' -Title '4/5 — 마무리 중...'
+# 5단계(팩) "선택한 대로 설치" — 07/08/09 마무리 단계와 10-packs 를 한 Job 으로 묶는다.
+# 선택 목록은 쉼표 문자열로, 키는 "ENV이름=값" 줄바꿈 목록으로 Job 에 넘긴다(복잡한 객체
+# 직렬화에 의존하지 않음 — ponytail: 가장 단순한 형태). Job 안에서만 1회용 환경변수
+# (ASK_PACK_KEY__<이름>) 로 바꿔 10-packs.ps1 에 넘긴다 — 명령줄 인자로도, 부모 프로세스
+# 환경에도 값이 남지 않는다(06 의 ASK_BOT_TOKEN 과 같은 규칙).
+$btnPacksInstall.Add_Click({
+    $btnPacksInstall.Enabled = $false
+    $selectedIds = @($script:packCheckboxes.Keys | Where-Object { $script:packCheckboxes[$_].Checked })
+    $selectedCsv = $selectedIds -join ','
+    $keyPairs = @()
+    foreach ($envName in $script:packKeyBoxes.Keys) {
+        $val = $script:packKeyBoxes[$envName].Text.Trim()
+        if ($val) { $keyPairs += "$envName=$val" }
+    }
+    $keyPairsJoined = $keyPairs -join "`n"
+
+    Show-Page -Key 'done' -Title '5/6 — 마무리 중...'
     $job = Start-Job -ScriptBlock {
-        param($script)
+        param($script, $selectedCsv, $keyPairsJoined)
         try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $script -StepsOnly '07-telegram-plugin,08-workspace,09-launcher-autostart' 2>&1 | ForEach-Object { "$_" }
+        foreach ($line in ($keyPairsJoined -split "`n")) {
+            if (-not $line) { continue }
+            $eq = $line.IndexOf('=')
+            if ($eq -lt 1) { continue }
+            Set-Item -Path ("Env:ASK_PACK_KEY__" + $line.Substring(0, $eq)) -Value $line.Substring($eq + 1)
+        }
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $script `
+            -StepsOnly '07-telegram-plugin,08-workspace,09-launcher-autostart,10-packs' -PacksSelected $selectedCsv 2>&1 |
+            ForEach-Object { "$_" }
         "##ASK_EXIT=$LASTEXITCODE"
-    } -ArgumentList $installScript
+    } -ArgumentList $installScript, $selectedCsv, $keyPairsJoined
     Start-Poller -Job $job -LogBox $null -OnDone {
         param($j, $exitCode)
         if ($exitCode -eq 0) {
-            Show-Page -Key 'done' -Title '5/5 — 완료'
+            Show-Page -Key 'done' -Title '6/6 — 완료'
         } else {
-            Show-Page -Key 'done' -Title '5/5 — 일부 실패'
+            Show-Page -Key 'done' -Title '6/6 — 일부 실패'
             $lblDone.Text = "일부 마무리 작업이 실패했습니다 (종료코드 $exitCode). 이 창을 닫고 설치기를 다시 실행하면 끝난 부분은 건너뛰고 이어서 진행됩니다.`n`n$($lblDone.Text)"
         }
     } | Out-Null
 })
 
-Show-Page -Key 'start' -Title '에이전트 스타터팩 v2 설치'
+# -Packs 로 열렸으면(완료된 설치에 "팩 관리"로 재진입) 처음 화면 대신 바로 팩 페이지로.
+if ($AskStartPage -eq 'packs') {
+    Show-Page -Key 'packs' -Title '팩 관리 — 무엇을 하고 싶으세요?'
+} else {
+    Show-Page -Key 'start' -Title '에이전트 스타터팩 v2 설치'
+}
 [void]$form.ShowDialog()

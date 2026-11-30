@@ -81,6 +81,21 @@
 </header>
 
 <section>
+  <h2>목적별 작업 팩 — 고르면 바로 켜집니다</h2>
+  <p class="lead" style="font-size:16px;margin-bottom:16px;">기본 팩은 항상 켜져 있고, 나머지는 체크한 것만 설치됩니다.
+    설치가 끝난 뒤에도 exe를 다시 열면 팩 화면으로 바로 가서 언제든 고를 수 있습니다.</p>
+  <div class="grid">
+    <div class="card"><b>기본 · 전원 (항상 켜짐)</b>팩 관리, 매일 활동 보고, 비상 정지, 파일 정리, 웹 조사, 한국어 글쓰기 — 누구나 설치됩니다.</div>
+    <div class="card"><b>영상 제작</b>쇼츠/롱폼 대본부터 업로드까지 체크리스트. FFmpeg와 윈도우 내장 음성으로 API 키 없이도 동작합니다.</div>
+    <div class="card"><b>쇼핑 쇼츠</b>상품 사진으로 세로 영상 + 가격·후기 자막 + 광고 고지 문구까지 유튜브/인스타 템플릿으로.</div>
+    <div class="card"><b>쿠팡 파트너스</b>제휴 링크 안내와 공정위 대가성 문구, 블로그 포스트 템플릿. API 키 없이도 수동 링크로 바로 시작합니다.</div>
+    <div class="card"><b>웹 디자인</b>한국어 우선 랜딩페이지/홈페이지 설계와 배포 체크리스트 — 모바일·접근성·성능까지.</div>
+  </div>
+  <p class="small">일부 팩은 선택 입력칸(API 키)이 있지만 전부 비워둬도 동작합니다. 입력한 키는 이 PC의
+    사용자 환경변수로만 저장되고 어디로도 전송되지 않습니다. 자세한 내용은 아래 FAQ 참고.</p>
+</section>
+
+<section>
   <h2>왜 "내 PC 안의" 비서인가요</h2>
   <div class="grid">
     <div class="card"><b>비밀번호를 받지 않습니다</b>로그인은 클로드 공식 화면에서 직접 합니다. 이 설치기도, 만든 사람도 아이디·비밀번호를 볼 수 없습니다.</div>
@@ -174,6 +189,8 @@
   <details><summary>PC를 꺼도 텔레그램이 답하나요?</summary><p>아니요. 에이전트는 내 PC에서 돌기 때문에 PC가 켜져 있어야 답합니다.</p></details>
   <details><summary>"PC 보호" 경고가 뜨는데 괜찮나요?</summary><p>아직 코드 서명(유료 인증서)을 붙이지 않아 뜨는 경고입니다. 위의 SHA256 값으로 원본인지 확인한 뒤 "추가 정보 → 실행"을 누르세요. 소스 코드는 GitHub에 모두 공개되어 있습니다.</p></details>
   <details><summary>지우고 싶으면요?</summary><p>시작프로그램 폴더(<code>Win+R → shell:startup</code>)의 <code>내 에이전트 시작.cmd</code>를 지우고, BotFather에서 봇을 삭제하면 됩니다. 자세한 방법은 GitHub README의 "제거" 항목에 있습니다.</p></details>
+  <details><summary>목적별 작업 팩에 넣는 API 키는 어디로 가나요?</summary><p>이 PC의 사용자 환경변수로만 저장됩니다. 설치기도, 만든 사람도, 어떤 외부 서버도 그 값을 전송받지 않습니다. 화면 입력칸은 가려져 있고, 비워둬도 팩은 동작합니다(쿠팡 파트너스처럼 최종승인 전에는 발급 자체가 안 되는 키도 있어서, 전부 선택 입력입니다).</p></details>
+  <details><summary>팩이 자동으로 업데이트되나요?</summary><p>네, 팩 마켓플레이스를 연결하면 설치기가 자동 업데이트를 켜 둡니다. 클로드 코드를 쓸 때마다 백그라운드로 최신 버전을 확인하고, 재시작하면 적용됩니다. 끄고 싶으면 클로드 코드에서 <code>/plugin</code> → Marketplaces 탭에서 토글을 끄면 됩니다.</p></details>
   <details><summary>다음 버전에는 뭐가 들어가나요?</summary><p>VS Code로 바로 열기, 크롬 연결(Claude in Chrome), 자주 쓰는 MCP 서버 골라 등록하기를 준비하고 있습니다.</p></details>
 </section>
 

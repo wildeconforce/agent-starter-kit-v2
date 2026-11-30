@@ -87,7 +87,7 @@ Remove-Item $tmpExtractForManifest -Recurse -Force
 # 홑따옴표 here-string 이라 `$`가 전혀 해석되지 않음 — 전부 exe 실행 시점에 평가된다.
 # 자리표시자(__BUNDLE_ZIP_BASE64__)만 지금 값으로 치환한다.
 $bootstrapTemplate = @'
-param([switch]$SelfTest)
+param([switch]$SelfTest, [switch]$Packs)
 
 # ===== exe 전용 부트스트랩 (build-exe.ps1 이 자동 생성 — 직접 수정하지 말 것) =====
 
@@ -169,6 +169,11 @@ function Initialize-BundledInstaller {
 }
 
 $installerRoot = Initialize-BundledInstaller
+
+# -Packs 로 열면(이미 설치된 뒤 "팩 관리"로 재진입) gui.ps1 본문이 처음 화면 대신 바로
+# 팩 페이지를 띄운다 — 변수 하나만 두고 평범한 플레인 변수로(gui.ps1 에 두 번째 param()
+# 블록을 둘 수 없으므로 $installerRoot 와 같은 가드 패턴 재사용).
+$AskStartPage = if ($Packs) { 'packs' } else { 'start' }
 
 if ($SelfTest) {
     # GUI 없이: 압축 풀기(또는 재사용) → install.ps1 -DryRun 을 가짜 ASK_HOME 에 대해
