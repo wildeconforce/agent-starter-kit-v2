@@ -87,6 +87,72 @@ function Update-SessionPath {
     $env:Path = ($parts -join ';')
 }
 
+# 클로드 공식 설치기는 ~/.local/bin 을 사용자 PATH 에 넣지 않는다("is not in your PATH" 경고)
+# — 새 터미널에서 claude 를 못 찾고, 이 설치기도 매번 재설치하던 문제(애저 실기 시험 11-30).
+# 순수 함수: 기존 PATH 문자열에 항목이 없으면 붙인 새 문자열, 이미 있으면 $null.
+function Add-PathEntryString {
+    param([string]$Current, [Parameter(Mandatory)][string]$Entry)
+    $norm = { param($x) $x.Trim().TrimEnd('\').ToLowerInvariant() }
+    $want = & $norm $Entry
+    foreach ($part in ("$Current" -split ';')) {
+        if ($part.Trim() -and (& $norm $part) -eq $want) { return $null }
+    }
+    if ([string]::IsNullOrWhiteSpace($Current)) { return $Entry }
+    return ($Current.TrimEnd(';') + ';' + $Entry)
+}
+
+# 사용자 PATH(HKCU\Environment) 에 영구로 추가. %USERPROFILE% 같은 원문을 펼쳐 버리지 않게
+# 레지스트리 값을 펼치지 않고 읽어 REG_EXPAND_SZ 로 다시 쓴다.
+function Add-UserPathEntry {
+    param([Parameter(Mandatory)][string]$Dir)
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+    try {
+        $raw = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $new = Add-PathEntryString -Current $raw -Entry $Dir
+        if ($null -eq $new) { return $false }
+        $key.SetValue('Path', $new, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+    } finally { $key.Close() }
+    # 이미 떠 있는 탐색기·새 창이 바뀐 PATH 를 보게 알린다(실패해도 다음 로그온부터는 반영).
+    try {
+        Add-Type -Namespace AskNative -Name Env -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w, string l, uint f, uint t, out UIntPtr r);' -ErrorAction SilentlyContinue
+        $r = [UIntPtr]::Zero
+        [AskNative.Env]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 2000, [ref]$r) | Out-Null
+    } catch {}
+    return $true
+}
+
+# 첫 실행 때 클로드가 묻는 화면들(글자색 고르기·보안 안내·"이 폴더를 신뢰하나요?" — 기본값이
+# "아니오, 종료")을 미리 끝낸 상태로 만든다. 초보자가 Enter 만 눌러도 봇이 꺼지던 문제
+# (애저 실기 시험 11-30). 순수 함수: 설정 객체를 받아 고친 객체를 돌려준다.
+function Set-ClaudeFirstRunObject {
+    param($Config, [Parameter(Mandatory)][string]$Workspace)
+    if ($null -eq $Config) { $Config = [pscustomobject]@{} }
+    $set = { param($obj, $name, $value) if ($obj.PSObject.Properties[$name]) { $obj.$name = $value } else { $obj | Add-Member -NotePropertyName $name -NotePropertyValue $value } }
+    & $set $Config 'hasCompletedOnboarding' $true
+    if (-not $Config.PSObject.Properties['theme']) { & $set $Config 'theme' 'dark' }
+    if (-not $Config.PSObject.Properties['projects'] -or $null -eq $Config.projects) { & $set $Config 'projects' ([pscustomobject]@{}) }
+    # 클로드는 윈도우 경로를 슬래시로 바꾼 문자열을 키로 쓴다(예: C:/Users/me/내-에이전트).
+    $projKey = $Workspace.Replace('\', '/').TrimEnd('/')
+    $proj = $Config.projects.PSObject.Properties[$projKey]
+    if (-not $proj) { $Config.projects | Add-Member -NotePropertyName $projKey -NotePropertyValue ([pscustomobject]@{}); $proj = $Config.projects.PSObject.Properties[$projKey] }
+    & $set $proj.Value 'hasTrustDialogAccepted' $true
+    return $Config
+}
+
+function Set-ClaudeFirstRunDone {
+    param([Parameter(Mandatory)][string]$ConfigPath, [Parameter(Mandatory)][string]$Workspace)
+    $config = $null
+    if (Test-Path $ConfigPath) {
+        $text = [IO.File]::ReadAllText($ConfigPath)
+        if ($text.Trim()) { $config = $text | ConvertFrom-Json }
+        # 혹시 몰라 원본을 한 번만 남겨 둔다(덮어쓰지 않음).
+        $backup = "$ConfigPath.ask-backup"
+        if (-not (Test-Path $backup)) { Copy-Item $ConfigPath $backup }
+    }
+    $config = Set-ClaudeFirstRunObject -Config $config -Workspace $Workspace
+    Set-Utf8NoBomFile -Path $ConfigPath -Content ($config | ConvertTo-Json -Depth 100)
+}
+
 # 로그에 토큰 원문이 절대 안 찍히게 — 앞 6글자만 보이고 나머지는 마스킹.
 function Protect-Secret {
     param([Parameter(Mandatory)][string]$Secret)

@@ -27,14 +27,24 @@ $workspace = Join-Path $AskHome '내-에이전트'
 $launcherDir = Join-Path (Get-AskLocalAppData -AskHome $AskHome) 'AgentStarterKit'
 $launcherPath = Join-Path $launcherDir 'start-agent.cmd'
 $startupFolder = Get-AskStartupFolder -AskHome $AskHome
-$startupShortcut = Join-Path $startupFolder '내 에이전트 시작.lnk'
+$startupShortcut = Join-Path $startupFolder '내 에이전트 시작.cmd'
 $desktopFolder = Get-AskDesktop -AskHome $AskHome
-$desktopShortcut = Join-Path $desktopFolder '내 에이전트 시작.lnk'
+$desktopShortcut = Join-Path $desktopFolder '내 에이전트 시작.cmd'
 
 # 텔레그램 채널 + 리모트 컨트롤을 켠 채로 세션 시작. --channels 는 "채널(research
 # preview)" 기능 플래그로, claude --help 에는 안 보이지만(미리보기 기능이라 의도적으로
 # 숨김) 실제로 동작한다 — 이 PC 의 claude 2.1.332 로 직접 확인됨(7-8 — 이전엔 추측이었음).
 $CLAUDE_ARGS = '--channels plugin:telegram@claude-plugins-official --remote-control'
+
+# 첫 실행 관문(글자색·보안 안내·폴더 신뢰)을 미리 끝내 둔다 — 자동 시작된 봇이 그 화면에서
+# 조용히 멈추지 않게. 로그인(05) 뒤에 돌아야 하므로 여기서 하고, 이미 돼 있어도 매번 확인.
+$claudeConfig = Join-Path $AskHome '.claude.json'
+if ($DryRun) {
+    Write-StepLog -Message "실행 예정: $claudeConfig 에 첫 실행 완료·작업 폴더 신뢰 표시" -DryRun
+} else {
+    Set-ClaudeFirstRunDone -ConfigPath $claudeConfig -Workspace $workspace
+    Write-StepLog -Message '클로드 첫 실행 설정 완료(작업 폴더 신뢰 표시)'
+}
 
 $launcherExists = Test-Path $launcherPath
 $startupExists = Test-Path $startupShortcut
@@ -74,26 +84,29 @@ if (-not $launcherExists) {
     Write-StepLog -Message "실행기 생성: $launcherPath (작업 폴더 밖, claude 절대 경로 호출)"
 }
 
+# 바로가기(.lnk, WScript.Shell)는 영어 윈도우에서 한글 이름·경로가 들어가면 저장이 실패하고,
+# 그 오류가 위로 안 올라와 "완료"로 표시되던 문제(애저 실기 시험 11-30) — 시작프로그램·바탕화면에
+# 실행기를 부르는 작은 .cmd 를 둔다(시작프로그램 폴더의 .cmd 도 로그온 때 실행된다).
+# 실행기 경로에 한글이 있어도 되게 chcp 65001 + BOM 없는 UTF-8.
+$ErrorActionPreference = 'Stop'
+$callerContent = (@(
+    '@echo off'
+    'chcp 65001 >nul'
+    "start """" ""$launcherPath"""
+) -join "`r`n") + "`r`n"
+
 if (-not $startupExists) {
     New-Item -ItemType Directory -Force -Path $startupFolder | Out-Null
-    $wsh = New-Object -ComObject WScript.Shell
-    $shortcut = $wsh.CreateShortcut($startupShortcut)
-    $shortcut.TargetPath = $launcherPath
-    $shortcut.WorkingDirectory = $workspace
-    $shortcut.Description = '에이전트 스타터팩 v2 — 로그온 시 자동 시작'
-    $shortcut.Save()
+    Set-Utf8NoBomFile -Path $startupShortcut -Content $callerContent
+    if (-not (Test-Path $startupShortcut)) { Write-Error "시작프로그램 등록 실패: $startupShortcut"; exit 1 }
     Write-StepLog -Message "시작프로그램 등록 완료(관리자 권한 불필요): $startupShortcut"
 }
 
 if (-not $desktopExists) {
     New-Item -ItemType Directory -Force -Path $desktopFolder | Out-Null
-    $wsh = New-Object -ComObject WScript.Shell
-    $shortcut = $wsh.CreateShortcut($desktopShortcut)
-    $shortcut.TargetPath = $launcherPath
-    $shortcut.WorkingDirectory = $workspace
-    $shortcut.Description = '내 에이전트 시작 (텔레그램 연결)'
-    $shortcut.Save()
-    Write-StepLog -Message "데스크톱 바로가기 생성: $desktopShortcut"
+    Set-Utf8NoBomFile -Path $desktopShortcut -Content $callerContent
+    if (-not (Test-Path $desktopShortcut)) { Write-Error "바탕화면 실행 파일 생성 실패: $desktopShortcut"; exit 1 }
+    Write-StepLog -Message "바탕화면 실행 파일 생성: $desktopShortcut"
 }
 
 Write-StepLog -Message '실행기 + 자동 시작 + 바로가기 준비 완료'

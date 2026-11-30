@@ -234,3 +234,62 @@ Describe 'Get-HttpStatusCode — 예외에서 상태 코드만 뽑기 (1-5 수�
         Get-HttpStatusCode -Exception $ex | Should Be $null
     }
 }
+
+Describe 'Add-PathEntryString — 사용자 PATH 에 claude 위치 추가 (애저 실기 시험 11-30)' {
+    It '없으면 끝에 붙인다' {
+        Add-PathEntryString -Current 'C:\a;C:\b' -Entry 'C:\Users\me\.local\bin' | Should Be 'C:\a;C:\b;C:\Users\me\.local\bin'
+    }
+    It '이미 있으면(대소문자·끝 역슬래시 달라도) $null — 중복 추가 안 함' {
+        Add-PathEntryString -Current 'C:\a;c:\users\me\.local\bin\' -Entry 'C:\Users\me\.local\bin' | Should BeNullOrEmpty
+    }
+    It 'PATH 가 비어 있으면 항목 하나만' {
+        Add-PathEntryString -Current '' -Entry 'C:\x' | Should Be 'C:\x'
+    }
+    It '끝에 세미콜론이 있어도 두 번 붙이지 않음' {
+        Add-PathEntryString -Current 'C:\a;' -Entry 'C:\x' | Should Be 'C:\a;C:\x'
+    }
+    It '%USERPROFILE% 같은 원문은 그대로 둔다' {
+        Add-PathEntryString -Current '%USERPROFILE%\bin' -Entry 'C:\x' | Should Be '%USERPROFILE%\bin;C:\x'
+    }
+}
+
+Describe 'Set-ClaudeFirstRunObject — 첫 실행 관문 미리 끝내기 (애저 실기 시험 11-30)' {
+    It '빈 설정에서 온보딩 완료·테마·작업 폴더 신뢰를 채운다(키는 슬래시 경로)' {
+        $c = Set-ClaudeFirstRunObject -Config $null -Workspace 'C:\Users\me\내-에이전트'
+        $c.hasCompletedOnboarding | Should Be $true
+        $c.theme | Should Be 'dark'
+        $c.projects.'C:/Users/me/내-에이전트'.hasTrustDialogAccepted | Should Be $true
+    }
+    It '기존 값(테마·다른 프로젝트·로그인 정보 등)은 건드리지 않는다' {
+        $orig = '{"theme":"light","oauthAccount":{"x":1},"projects":{"C:/other":{"hasTrustDialogAccepted":false,"allowedTools":[]}}}' | ConvertFrom-Json
+        $c = Set-ClaudeFirstRunObject -Config $orig -Workspace 'C:\Users\me\ws\'
+        $c.theme | Should Be 'light'
+        $c.oauthAccount.x | Should Be 1
+        $c.projects.'C:/other'.hasTrustDialogAccepted | Should Be $false
+        $c.projects.'C:/Users/me/ws'.hasTrustDialogAccepted | Should Be $true
+    }
+    It '두 번 돌려도 같은 결과(이미 신뢰된 프로젝트의 다른 필드 유지)' {
+        $orig = '{"projects":{"C:/Users/me/ws":{"hasTrustDialogAccepted":false,"history":["a"]}}}' | ConvertFrom-Json
+        $c = Set-ClaudeFirstRunObject -Config (Set-ClaudeFirstRunObject -Config $orig -Workspace 'C:\Users\me\ws') -Workspace 'C:\Users\me\ws'
+        $c.projects.'C:/Users/me/ws'.hasTrustDialogAccepted | Should Be $true
+        @($c.projects.'C:/Users/me/ws'.history)[0] | Should Be 'a'
+    }
+}
+
+Describe 'Set-ClaudeFirstRunDone — 파일 왕복 + 원본 백업' {
+    It '기존 파일을 백업하고, 다시 읽었을 때 값이 살아 있다' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) "ask-frd-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        try {
+            $cfg = Join-Path $dir '.claude.json'
+            Set-Utf8NoBomFile -Path $cfg -Content '{"numStartups":3,"projects":{}}'
+            Set-ClaudeFirstRunDone -ConfigPath $cfg -Workspace 'C:\Users\me\내-에이전트'
+            Test-Path "$cfg.ask-backup" | Should Be $true
+            $back = [IO.File]::ReadAllText($cfg) | ConvertFrom-Json
+            $back.numStartups | Should Be 3
+            $back.hasCompletedOnboarding | Should Be $true
+            $back.projects.'C:/Users/me/내-에이전트'.hasTrustDialogAccepted | Should Be $true
+            [IO.File]::ReadAllBytes($cfg)[0] | Should Not Be 0xEF
+        } finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}

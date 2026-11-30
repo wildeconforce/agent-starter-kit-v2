@@ -135,8 +135,8 @@ Describe '09-launcher-autostart.ps1 — DryRun 이면 아무 것도 안 만듦' 
         $out = & powershell -NoProfile -File (Join-Path $stepsDir '09-launcher-autostart.ps1') -AskHome $askHome -DryRun 2>&1
         $LASTEXITCODE | Should Be 0
         (Join-Path $askHome '내-에이전트\start-agent.cmd') | Should Not Exist
-        (Join-Path $askHome 'Startup\내 에이전트 시작.lnk') | Should Not Exist
-        (Join-Path $askHome 'Desktop\내 에이전트 시작.lnk') | Should Not Exist
+        (Join-Path $askHome 'Startup\내 에이전트 시작.cmd') | Should Not Exist
+        (Join-Path $askHome 'Desktop\내 에이전트 시작.cmd') | Should Not Exist
         ($out -join "`n") | Should Match '시작프로그램'
     }
 }

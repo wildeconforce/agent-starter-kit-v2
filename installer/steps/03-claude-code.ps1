@@ -13,9 +13,16 @@ param(
 
 . "$PSScriptRoot\_common.ps1"
 
+# 공식 설치 위치(~/.local/bin)가 PATH 에 없어도 "이미 설치됨"을 알아보게 먼저 PATH 를 다시 읽는다.
+Update-SessionPath
+$claudeBin = Join-Path $env:USERPROFILE '.local\bin'
+
 if (Test-CommandExists -Name 'claude') {
     $version = & claude --version 2>$null
     Write-StepLog -Message "Claude Code 이미 설치됨 ($version) — 건너뜀" -DryRun:$DryRun
+    if (-not $DryRun -and (Test-Path (Join-Path $claudeBin 'claude.exe')) -and (Add-UserPathEntry -Dir $claudeBin)) {
+        Write-StepLog -Message "사용자 PATH 에 $claudeBin 추가 (새 터미널에서 claude 명령이 바로 됨)"
+    }
     exit 0
 }
 
@@ -46,4 +53,7 @@ if ($installExit -ne 0 -or -not (Test-CommandExists -Name 'claude')) {
 }
 $version = & claude --version 2>$null
 Write-StepLog -Message "Claude Code 설치 완료 ($version)"
+if ((Test-Path (Join-Path $claudeBin 'claude.exe')) -and (Add-UserPathEntry -Dir $claudeBin)) {
+    Write-StepLog -Message "사용자 PATH 에 $claudeBin 추가 (새 터미널에서 claude 명령이 바로 됨)"
+}
 exit 0

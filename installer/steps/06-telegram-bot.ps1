@@ -188,6 +188,12 @@ while ((Get-Date) -lt $deadline) {
     }
 }
 
+# 코드 메시지를 텔레그램 쪽에서 "읽음" 처리 — 안 하면 에이전트가 켜질 때 그 숫자를 첫 메시지로
+# 받아 "이 숫자 뭐예요?"라고 답하던 문제(애저 실기 시험 11-30).
+if ($sender) {
+    try { Invoke-TelegramGetUpdates -Token $BotToken -ApiBase $ApiBase -Offset $offset -TimeoutSec 0 | Out-Null } catch {}
+}
+
 if (-not $sender) {
     Write-Error "코드를 받지 못함 — ${MaxWaitSec}초 안에 올바른 메시지가 안 왔습니다. 다시 시도하세요."
     exit 1

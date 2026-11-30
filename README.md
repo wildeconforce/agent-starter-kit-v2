@@ -116,12 +116,12 @@ API 키는 어디에도 필요 없습니다(구독 범위 안에서 동작).
 ## 6. 제거(Uninstall)
 
 1. 자동 시작 끄기: 바탕화면 또는 `Win+R` → `shell:startup` 으로 시작프로그램 폴더를 열어
-   `내 에이전트 시작.lnk` 삭제 (관리자 권한 불필요)
+   `내 에이전트 시작.cmd` 삭제 (관리자 권한 불필요)
 2. 텔레그램 플러그인 끄기: 클로드 코드에서 `claude plugin uninstall telegram@claude-plugins-official`
 3. 토큰/허용목록 삭제: `%USERPROFILE%\.claude\channels\telegram\` 폴더 삭제
 4. 실행기 삭제: `%LOCALAPPDATA%\AgentStarterKit\` 폴더 전체 삭제
 5. 작업 폴더 삭제: `%USERPROFILE%\내-에이전트` 폴더와 바탕화면의
-   `내 에이전트 시작.lnk` 바로가기 삭제
+   `내 에이전트 시작.cmd` 삭제
 6. 텔레그램 쪽도 정리하고 싶다면: BotFather 에서 `/revoke` 로 토큰 폐기(또는 `/deletebot`)
 7. 클로드 로그아웃을 원하면: `claude auth logout`
 8. (선택) Git / VS Code / Bun / Claude Code 자체를 지우고 싶다면 Windows "앱 및 기능"에서
