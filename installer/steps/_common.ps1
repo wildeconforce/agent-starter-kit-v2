@@ -9,6 +9,9 @@
 # 구형 Windows 10 의 PowerShell 5.1 은 기본 TLS 가 낮아 https 연결이 실패할 수 있다(2-4 수정).
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 
+# 설치 화면이 자식 프로세스 출력을 UTF-8 로 읽는다 — 영어 윈도우(코드페이지 437)에서 한글이 ?? 로 깨지던 문제(애저 실기 시험 11-30).
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+
 # ASK_HOME 환경변수로 테스트용 가짜 홈을 덮어쓸 수 있게 한다 — 단 ASK_TEST_MODE=1 일 때만.
 # (1-6 수정: 배포본에 남은 ASK_HOME 값 때문에 실제 설치에서 토큰 저장 위치가 바뀌면 안 됨)
 function Get-AskHome {

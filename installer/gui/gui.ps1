@@ -75,28 +75,35 @@ function Start-Poller {
         [scriptblock]$OnLine,
         [scriptblock]$OnDone
     )
-    $state = @{ seen = 0; exitCode = $null }
+    $state = @{ seen = 0; exitCode = $null; busy = $false }
     $timer = New-Object System.Windows.Forms.Timer
     $timer.Interval = 400
     $timer.Add_Tick({
+        # 확인창(MessageBox)이 떠 있는 동안에도 Tick 이 다시 들어온다 — 같은 줄을 또 처리해
+        # 확인창이 수십 개 겹쳐 뜨던 문제(애저 실기 시험 11-30). 처리 중이면 건너뛰고,
+        # 읽은 위치는 처리 전에 먼저 옮긴다.
+        if ($state.busy) { return }
+        $state.busy = $true
+        try {
         $lines = @(Receive-Job -Job $Job -Keep)
         if ($lines.Count -gt $state.seen) {
             $new = $lines[$state.seen..($lines.Count - 1)]
+            $state.seen = $lines.Count
             foreach ($line in $new) {
                 $text = "$line"
                 if ($text -match '^##ASK_EXIT=') { continue }
                 if ($LogBox) { $LogBox.AppendText("$text`r`n") }
                 if ($OnLine) { & $OnLine $text }
             }
-            $state.seen = $lines.Count
             $code = Get-AskExitCodeFromLines -Lines $lines
             if ($null -ne $code) { $state.exitCode = $code }
         }
-        if ($Job.State -in @('Completed', 'Failed', 'Stopped')) {
+        if ($Job.State -in @('Completed', 'Failed', 'Stopped') -and $lines.Count -le $state.seen) {
             $timer.Stop()
             $timer.Dispose()
             if ($OnDone) { & $OnDone $Job $state.exitCode }
         }
+        } finally { $state.busy = $false }
     }.GetNewClosure())
     $timer.Start()
     return $timer
@@ -149,6 +156,7 @@ $btnStart.Add_Click({
     Show-Page -Key 'log' -Title '1/5 — 기본 도구 설치 중...'
     $job = Start-Job -ScriptBlock {
         param($script)
+        try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
         & powershell -NoProfile -ExecutionPolicy Bypass -File $script -StepsOnly '01-git,02-vscode,03-claude-code,04-bun,07-telegram-plugin' 2>&1 |
             ForEach-Object { "$_" }
         "##ASK_EXIT=$LASTEXITCODE"
@@ -197,6 +205,8 @@ $btnLoginNext.Size = New-Object System.Drawing.Size(120, 36)
 $pLogin.Controls.Add($btnLoginNext)
 
 function Test-ClaudeLoggedInGui {
+    # 설치 화면은 도구 설치 전에 켜져서 PATH 에 claude 가 없다 — 매번 새로 읽는다(애저 실기 시험 11-30).
+    Update-SessionPath
     try {
         $json = & claude auth status --json 2>$null
         if (-not $json) { return $false }
@@ -212,6 +222,7 @@ $btnLogNext.Add_Click({
     }
 })
 $btnDoLogin.Add_Click({
+    Update-SessionPath
     Start-Process -FilePath 'claude' -ArgumentList 'auth login'
     $lblLoginStatus.Text = '브라우저에서 로그인 후 "로그인 확인"을 눌러주세요.'
 })
@@ -280,6 +291,7 @@ $btnValidateToken.Add_Click({
     # 1-2 수정: 토큰을 자식 프로세스의 명령줄 인자로 넘기지 않고 환경변수로 넘긴다.
     $script:tgJob = Start-Job -ScriptBlock {
         param($script, $tok)
+        try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
         $env:ASK_BOT_TOKEN = $tok
         & powershell -NoProfile -ExecutionPolicy Bypass -File $script -MaxWaitSec 180 2>&1 | ForEach-Object { "$_" }
         "##ASK_EXIT=$LASTEXITCODE"
@@ -301,6 +313,7 @@ $btnValidateToken.Add_Click({
             $decisionSwitch = if ($confirm -eq [System.Windows.Forms.DialogResult]::Yes) { '-ConfirmPairing' } else { '-RejectPairing' }
             $confirmJob = Start-Job -ScriptBlock {
                 param($script, $tok, $switchArg)
+                try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
                 $env:ASK_BOT_TOKEN = $tok
                 & powershell -NoProfile -ExecutionPolicy Bypass -File $script $switchArg 2>&1 | ForEach-Object { "$_" }
             } -ArgumentList (Join-Path $stepsDir '06-telegram-bot.ps1'), $token, $decisionSwitch
@@ -379,6 +392,7 @@ $btnTelegramNext.Add_Click({
     Show-Page -Key 'done' -Title '4/5 — 마무리 중...'
     $job = Start-Job -ScriptBlock {
         param($script)
+        try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
         & powershell -NoProfile -ExecutionPolicy Bypass -File $script -StepsOnly '07-telegram-plugin,08-workspace,09-launcher-autostart' 2>&1 | ForEach-Object { "$_" }
         "##ASK_EXIT=$LASTEXITCODE"
     } -ArgumentList $installScript
