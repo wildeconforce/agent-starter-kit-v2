@@ -26,12 +26,32 @@ $installScript = Join-Path $installerRoot 'install.ps1'
 $workspace = Join-Path (Get-AskHome) '내-에이전트'
 $launcherPath = Join-Path (Join-Path (Get-AskLocalAppData) 'AgentStarterKit') 'start-agent.cmd'
 
-# 목적별 작업 팩 카탈로그 — 설치기 exe 에 같이 담긴 폴백(기본값으로는 이것만으로 화면을
-# 그린다; 실제 설치/최신화는 10-packs.ps1 이 마켓플레이스에서 직접 받는다). 재실행 때는
-# 전에 고른 체크 상태도 같이 보여준다(팩 관리).
+# 목적별 작업 팩 카탈로그 — 2차 보안점검 6.1 수정: 화면도 10-packs.ps1 이 실제 설치에 쓰는
+# 바로 그 함수(Get-PacksCatalog, 같은 기본 출처)로 그린다 — 원격이 유효하면 원격, 실패/변조
+# 시엔 exe 안의 폴백(Test-PacksCatalogValid 가 양쪽 다 거친다). 화면과 설치가 다른 카탈로그를
+# 보는 사고를 원천적으로 없앤다. 네트워크가 없거나 느려도 Get-PacksCatalog 자체가 폴백으로
+# 떨어지므로 화면이 비는 일은 없다.
 $packsFallbackPath = Join-Path $installerRoot 'templates\packs-fallback.json'
 $packsCatalog = @()
-try { if (Test-Path $packsFallbackPath) { $packsCatalog = ConvertFrom-PacksJsonText -Json (Get-Content $packsFallbackPath -Raw) } } catch {}
+try { $packsCatalog = @(Get-PacksCatalog -Source $ASK_PACKS_MARKETPLACE_SOURCE_DEFAULT -FallbackPath $packsFallbackPath) } catch { $packsCatalog = @() }
+if ($packsCatalog.Count -eq 0) {
+    try { if (Test-Path $packsFallbackPath) { $packsCatalog = @(ConvertFrom-PacksJsonText -Json (Get-Content $packsFallbackPath -Raw)) } } catch {}
+}
+
+# 3.3 수정: 체크 상태의 1순위 출처는 "지금 실제로 설치돼 있는 팩"(claude plugin list --json)
+# 이다 — 텔레그램으로 설치/삭제한 팩이 packs-selected.json 과 어긋나 있어도 화면이 실제
+# 상태를 보여주고, "선택한 대로 설치"를 눌렀을 때 그 어긋남 때문에 멀쩡한 팩이 제거되는
+# 사고를 막는다. packs-selected.json 은 claude 를 못 찾는 드문 경우의 보조 출처로만 남긴다.
+Update-SessionPath
+$packsInstalledIds = @()
+try {
+    $pluginJson = & claude plugin list --json 2>$null
+    if ($pluginJson) {
+        # 외부 프로세스 출력은 줄 배열로 캡처된다 — ConvertFrom-Json 의 -InputObject 는 배열을
+        # 못 받으므로(이 저장소에서 실측) 파이프로 넘겨 여러 줄을 한 JSON 문서로 합쳐 파싱한다.
+        $packsInstalledIds = @([Array]($pluginJson | ConvertFrom-Json) | ForEach-Object { ("$($_.id)" -split '@')[0] })
+    }
+} catch {}
 $packsExistingSelection = @()
 try {
     $packsSelectionPath = Join-Path (Get-AskHome) '.claude\packs-selected.json'
@@ -356,7 +376,7 @@ $btnValidateToken.Add_Click({
 # ================= 페이지 5: 목적별 작업 팩 (잭 12-01 지시 — 핵심 차별점) =================
 # installer/templates/packs-fallback.json 을 화면에 보여주고(기본 팩은 항상 체크+비활성화),
 # 선택과 키 입력값은 10-packs.ps1 에 그대로 넘긴다 — 실제 설치/카탈로그 갱신은 그 단계가
-# claude plugin marketplace 로 직접 한다(이 GUI 는 네트워크를 안 탐).
+# claude plugin marketplace 로 직접 한다.
 $pPacks = New-Page -Key 'packs'
 $lblPacksIntro = New-Object System.Windows.Forms.Label
 $lblPacksIntro.Location = New-Object System.Drawing.Point(0, 0)
@@ -365,21 +385,26 @@ $lblPacksIntro.Text = '무엇을 하고 싶으세요? 필요한 팩만 고르세
 $pPacks.Controls.Add($lblPacksIntro)
 
 $packsScroll = New-Object System.Windows.Forms.Panel
-$packsScroll.Location = New-Object System.Drawing.Point(0, 38)
-$packsScroll.Size = New-Object System.Drawing.Size(580, 240)
+$packsScroll.Location = New-Object System.Drawing.Point(0, 36)
+$packsScroll.Size = New-Object System.Drawing.Size(580, 160)
 $packsScroll.AutoScroll = $true
 $packsScroll.BorderStyle = 'FixedSingle'
 $pPacks.Controls.Add($packsScroll)
 
+$packsToolTip = New-Object System.Windows.Forms.ToolTip
 $script:packCheckboxes = @{}
 $script:packKeyBoxes = @{}
+$script:packKeyUrls = @{}
+$script:packKeyClearedByUser = @{}
 $packsYPos = 6
 foreach ($pack in $packsCatalog) {
     $cb = New-Object System.Windows.Forms.CheckBox
     $cb.Location = New-Object System.Drawing.Point(6, $packsYPos)
     $cb.Size = New-Object System.Drawing.Size(540, 20)
     $cb.Text = "$($pack.name) — $($pack.desc)"
-    $cb.Checked = ([bool]$pack.default) -or (@($packsExistingSelection) -contains $pack.id)
+    # 3.3 수정: 1순위 출처는 지금 실제로 설치된 목록(claude plugin list --json) — 텔레그램으로
+    # 설치/삭제한 팩도 정확히 반영된다. packs-selected.json 은 claude 를 못 찾을 때의 보조.
+    $cb.Checked = ([bool]$pack.default) -or ($packsInstalledIds -contains $pack.plugin) -or (@($packsExistingSelection) -contains $pack.id)
     $cb.Enabled = -not [bool]$pack.default
     $packsScroll.Controls.Add($cb)
     $script:packCheckboxes[$pack.id] = $cb
@@ -390,40 +415,95 @@ foreach ($pack in $packsCatalog) {
         $optionalText = if ($k.optional) { ' (선택, 비워도 됨)' } else { '' }
         $lblKey = New-Object System.Windows.Forms.Label
         $lblKey.Location = New-Object System.Drawing.Point(26, $packsYPos)
-        $lblKey.Size = New-Object System.Drawing.Size(160, 20)
+        $lblKey.Size = New-Object System.Drawing.Size(150, 20)
         $lblKey.Text = "$($k.label)$optionalText"
         $packsScroll.Controls.Add($lblKey)
 
         $txtKey = New-Object System.Windows.Forms.TextBox
-        $txtKey.Location = New-Object System.Drawing.Point(190, ($packsYPos - 2))
-        $txtKey.Size = New-Object System.Drawing.Size(220, 22)
+        $txtKey.Location = New-Object System.Drawing.Point(180, ($packsYPos - 2))
+        $txtKey.Size = New-Object System.Drawing.Size(190, 22)
         $txtKey.UseSystemPasswordChar = $true
         $packsScroll.Controls.Add($txtKey)
         $script:packKeyBoxes[$k.env] = $txtKey
 
-        if ($k.how_to_get) {
+        # 6.4 수정: "받는 법" 은 이제 how_to_get(설명 문장, 툴팁으로 보여줌)이 아니라 별도
+        # url 필드만 열고, 그 url 도 허용된 호스트일 때만 Start-Process 한다.
+        if ($k.url -or $k.how_to_get) {
             $lnkHow = New-Object System.Windows.Forms.LinkLabel
-            $lnkHow.Location = New-Object System.Drawing.Point(416, $packsYPos)
-            $lnkHow.Size = New-Object System.Drawing.Size(80, 20)
+            $lnkHow.Location = New-Object System.Drawing.Point(372, $packsYPos)
+            $lnkHow.Size = New-Object System.Drawing.Size(58, 20)
             $lnkHow.Text = '받는 법'
-            $howUrl = "$($k.how_to_get)"
-            $lnkHow.Add_Click({ Start-Process $howUrl }.GetNewClosure())
+            $howUrl = "$($k.url)"
+            $lnkHow.Add_Click({
+                if (Test-PackUrlAllowed -Url $howUrl) { Start-Process $howUrl }
+                else { [System.Windows.Forms.MessageBox]::Show('이 링크는 허용된 주소가 아니라 열지 않았습니다.', '에이전트 스타터팩 v2') | Out-Null }
+            }.GetNewClosure())
+            if ($k.how_to_get) { $packsToolTip.SetToolTip($lnkHow, "$($k.how_to_get)") }
             $packsScroll.Controls.Add($lnkHow)
         }
-        $packsYPos += 26
+
+        # 4.3 수정: 이미 저장된 키는 "저장됨" 표시 + "지우기" 버튼을 바로 아래 줄에 둔다.
+        $script:packKeyUrls[$k.env] = $k
+        $savedAlready = [bool]([Environment]::GetEnvironmentVariable($k.env, 'User'))
+        $packsYPos += 24
+        $lblSaved = New-Object System.Windows.Forms.Label
+        $lblSaved.Location = New-Object System.Drawing.Point(180, $packsYPos)
+        $lblSaved.Size = New-Object System.Drawing.Size(60, 18)
+        $lblSaved.ForeColor = [System.Drawing.Color]::DarkGreen
+        $lblSaved.Text = '저장됨'
+        $lblSaved.Visible = $savedAlready
+        $packsScroll.Controls.Add($lblSaved)
+        $btnClearKey = New-Object System.Windows.Forms.Button
+        $btnClearKey.Location = New-Object System.Drawing.Point(244, ($packsYPos - 2))
+        $btnClearKey.Size = New-Object System.Drawing.Size(56, 20)
+        $btnClearKey.Text = '지우기'
+        $btnClearKey.Visible = $savedAlready
+        $envNameForClear = "$($k.env)"
+        $btnClearKey.Add_Click({
+            Remove-UserEnvVar -Name $envNameForClear
+            $script:packKeyClearedByUser[$envNameForClear] = $true
+            $lblSaved.Visible = $false
+            $btnClearKey.Visible = $false
+        }.GetNewClosure())
+        $packsScroll.Controls.Add($btnClearKey)
+        $packsYPos += 20
     }
     $packsYPos += 4
 }
 
+# 1.1(가)/5.1 수정: 자동 업데이트는 기본 꺼짐 — 미토스 권고대로 사용자가 직접 켜야 한다.
+$chkAutoUpdate = New-Object System.Windows.Forms.CheckBox
+$chkAutoUpdate.Location = New-Object System.Drawing.Point(0, 200)
+$chkAutoUpdate.Size = New-Object System.Drawing.Size(200, 20)
+$chkAutoUpdate.Text = '팩 자동 업데이트'
+# 기본은 꺼짐이지만, 이미 켜둔 적이 있으면(사용자 전역 settings.json 에 실제로 true 로
+# 남아있으면) 체크 상태가 실제 상태를 보여줘야 한다 — 안 그러면 "분명 켰었는데 왜 꺼져
+# 보이지" 하고 다시 켜려다 오해할 수 있다. 값이 없거나 못 읽으면(최초 설치) 기본 꺼짐.
+try {
+    $globalSettingsPathForGui = Join-Path (Get-AskHome) '.claude\settings.json'
+    $currentAutoUpdate = Get-MarketplaceAutoUpdateValue -SettingsPath $globalSettingsPathForGui -MarketplaceName $ASK_PACKS_MARKETPLACE_NAME
+    $chkAutoUpdate.Checked = [bool]$currentAutoUpdate
+} catch { $chkAutoUpdate.Checked = $false }
+$pPacks.Controls.Add($chkAutoUpdate)
+
+$lblAutoUpdateExplain = New-Object System.Windows.Forms.Label
+$lblAutoUpdateExplain.Location = New-Object System.Drawing.Point(0, 219)
+$lblAutoUpdateExplain.Size = New-Object System.Drawing.Size(580, 30)
+$lblAutoUpdateExplain.ForeColor = [System.Drawing.Color]::DimGray
+$lblAutoUpdateExplain.Text = "켜면 대화를 시작할 때마다 백그라운드에서 팩 저장소의 최신 버전을 확인해 받아둡니다(재시작 후 적용).`n꺼두면(기본값) 이 설치기를 다시 열 때만 갱신됩니다."
+$pPacks.Controls.Add($lblAutoUpdateExplain)
+
 $lblPacksStatus = New-Object System.Windows.Forms.Label
-$lblPacksStatus.Location = New-Object System.Drawing.Point(0, 284)
-$lblPacksStatus.Size = New-Object System.Drawing.Size(440, 36)
-$lblPacksStatus.Text = '키는 이 PC의 사용자 환경변수로만 저장됩니다 — 어디로도 전송되지 않습니다.'
+$lblPacksStatus.Location = New-Object System.Drawing.Point(0, 251)
+$lblPacksStatus.Size = New-Object System.Drawing.Size(580, 34)
+# 4.1 수정: "어디로도 전송되지 않습니다"는 저장되는 그 순간만 맞는 말이다 — 저장된 값은
+# 같은 계정의 다른 프로그램·에이전트가 읽을 수 있다는 사실까지 솔직하게 적는다.
+$lblPacksStatus.Text = '키는 이 PC의 사용자 환경변수에 저장됩니다 — 내 계정으로 도는 프로그램과 에이전트가 읽을 수 있습니다. 설치기·만든 사람·외부 서버로 전송되지 않습니다.'
 $pPacks.Controls.Add($lblPacksStatus)
 
 $btnPacksInstall = New-Object System.Windows.Forms.Button
 $btnPacksInstall.Text = '선택한 대로 설치'
-$btnPacksInstall.Location = New-Object System.Drawing.Point(440, 285)
+$btnPacksInstall.Location = New-Object System.Drawing.Point(440, 288)
 $btnPacksInstall.Size = New-Object System.Drawing.Size(140, 36)
 $pPacks.Controls.Add($btnPacksInstall)
 
@@ -485,9 +565,52 @@ $btnFinish.Add_Click({ $form.Close() })
 # 직렬화에 의존하지 않음 — ponytail: 가장 단순한 형태). Job 안에서만 1회용 환경변수
 # (ASK_PACK_KEY__<이름>) 로 바꿔 10-packs.ps1 에 넘긴다 — 명령줄 인자로도, 부모 프로세스
 # 환경에도 값이 남지 않는다(06 의 ASK_BOT_TOKEN 과 같은 규칙).
+#
+# 2차 보안점검 6.1/3.3/4.3 수정: Job 을 시작하기 전에 "무엇이 설치/제거될지"를 같은
+# 카탈로그(Get-PacksCatalog, 10-packs.ps1 과 동일 출처)로 미리 계산해 확인창을 띄운다.
+# 제거될 팩이 있으면 그 팩이 쓰던 키도 지울지 따로 물어본다.
 $btnPacksInstall.Add_Click({
-    $btnPacksInstall.Enabled = $false
     $selectedIds = @($script:packCheckboxes.Keys | Where-Object { $script:packCheckboxes[$_].Checked })
+    $plan = Get-PacksInstallPlan -Catalog $packsCatalog -SelectedIds $selectedIds -InstalledPluginIds $packsInstalledIds
+
+    $extToolLines = @()
+    foreach ($p in $packsCatalog) {
+        if ($selectedIds -notcontains $p.id -and -not $p.default) { continue }
+        foreach ($tool in @($p.external_tools)) {
+            if (-not $tool -or -not $tool.winget) { continue }
+            if ($tool.check -and (Test-CommandExists -Name $tool.check)) { continue }
+            $extToolLines += "외부 프로그램: $($tool.winget)"
+        }
+    }
+    $confirmLines = @()
+    foreach ($p in $plan.ToInstall) { $confirmLines += "+ 설치: $($p.name)" }
+    foreach ($p in $plan.ToUninstall) { $confirmLines += "- 제거: $($p.name)" }
+    $confirmLines += $extToolLines
+
+    if ($confirmLines.Count -gt 0) {
+        $msg = "다음을 진행합니다:`n`n" + ($confirmLines -join "`n") + "`n`n계속할까요?"
+        $confirm = [System.Windows.Forms.MessageBox]::Show($msg, '에이전트 스타터팩 v2', 'YesNo', 'Question')
+        if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    }
+
+    # 4.3 수정: 제거되는 팩 중 키가 저장돼 있던 것이 있으면 그 키도 지울지 따로 묻는다.
+    $keysOfRemovedPacks = @()
+    foreach ($p in $plan.ToUninstall) {
+        foreach ($k in @($p.requires_keys)) {
+            if ($k -and $k.env -and [Environment]::GetEnvironmentVariable($k.env, 'User')) { $keysOfRemovedPacks += $k.env }
+        }
+    }
+    $keysOfRemovedPacks = @($keysOfRemovedPacks | Select-Object -Unique)
+    if ($keysOfRemovedPacks.Count -gt 0) {
+        $askDelete = [System.Windows.Forms.MessageBox]::Show(
+            "제거되는 팩이 쓰던 키가 저장돼 있습니다: $($keysOfRemovedPacks -join ', ')`n이 키도 지울까요?",
+            '에이전트 스타터팩 v2', 'YesNo', 'Question')
+        if ($askDelete -eq [System.Windows.Forms.DialogResult]::Yes) {
+            foreach ($envName in $keysOfRemovedPacks) { Remove-UserEnvVar -Name $envName }
+        }
+    }
+
+    $btnPacksInstall.Enabled = $false
     $selectedCsv = $selectedIds -join ','
     $keyPairs = @()
     foreach ($envName in $script:packKeyBoxes.Keys) {
@@ -495,10 +618,14 @@ $btnPacksInstall.Add_Click({
         if ($val) { $keyPairs += "$envName=$val" }
     }
     $keyPairsJoined = $keyPairs -join "`n"
+    # 체크박스는 이제 "지금 실제 상태"로 미리 채워져 있으므로(위 초기화 부분), 체크를 끄는
+    # 것도 켜는 것만큼 사용자의 명시적 선택이다 — [switch] 로는 "안 줌(이전 값 유지)"과
+    # "명시적으로 끔" 을 구분 못 해서(10-packs.ps1 상단 주석 참고) 문자열로 항상 명시해 넘긴다.
+    $autoUpdateChoice = if ($chkAutoUpdate.Checked) { 'true' } else { 'false' }
 
     Show-Page -Key 'done' -Title '5/6 — 마무리 중...'
     $job = Start-Job -ScriptBlock {
-        param($script, $selectedCsv, $keyPairsJoined)
+        param($script, $selectedCsv, $keyPairsJoined, $autoUpdateChoice)
         try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
         foreach ($line in ($keyPairsJoined -split "`n")) {
             if (-not $line) { continue }
@@ -507,10 +634,10 @@ $btnPacksInstall.Add_Click({
             Set-Item -Path ("Env:ASK_PACK_KEY__" + $line.Substring(0, $eq)) -Value $line.Substring($eq + 1)
         }
         & powershell -NoProfile -ExecutionPolicy Bypass -File $script `
-            -StepsOnly '07-telegram-plugin,08-workspace,09-launcher-autostart,10-packs' -PacksSelected $selectedCsv 2>&1 |
+            -StepsOnly '07-telegram-plugin,08-workspace,09-launcher-autostart,10-packs' -PacksSelected $selectedCsv -PacksAutoUpdate $autoUpdateChoice 2>&1 |
             ForEach-Object { "$_" }
         "##ASK_EXIT=$LASTEXITCODE"
-    } -ArgumentList $installScript, $selectedCsv, $keyPairsJoined
+    } -ArgumentList $installScript, $selectedCsv, $keyPairsJoined, $autoUpdateChoice
     Start-Poller -Job $job -LogBox $null -OnDone {
         param($j, $exitCode)
         if ($exitCode -eq 0) {

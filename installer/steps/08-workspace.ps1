@@ -45,6 +45,12 @@ if (-not (Test-Path $settingsPath)) {
     New-Item -ItemType Directory -Force -Path (Split-Path $settingsPath -Parent) | Out-Null
     # 5-1 수정: 기본 권한 모드는 "읽기"에 승인을 받지 않는다 — 토큰이 든 .env, SSH 키,
     # 다른 폴더의 .env 등을 프롬프트 인젝션에 당해 읽어가지 못하도록 명시적으로 막는다.
+    # 2차 보안점검 8.3 수정: ~/AppData/** 가 이미 실행기 폴더를 덮지만(claude-code-guide
+    # 서브에이전트로 공식 문서 재확인: path-scoped deny 는 Edit(path)/Read(path) 만 지원하고
+    # Write(path) 는 매칭이 안 되지만 v2.1.228+ 부터 Read(path) 거부가 Write 도 같이 막음),
+    # 비상 정지 스크립트/STOP 플래그가 있는 실행기 폴더는 명시적으로도 한 번 더 막아둔다 —
+    # emergency-stop 스킬이나 프롬프트 인젝션이 start-agent.cmd/ask-stop.cmd 를 고치거나
+    # STOP 파일을 에이전트가 직접 지우는 길을 settings.json 차원에서도 닫는다.
     $settingsJson = @'
 {
   "permissions": {
@@ -57,7 +63,9 @@ if (-not (Test-Path $settingsPath)) {
       "Edit(**/.env)",
       "Read(~/AppData/**)",
       "Edit(~/AppData/**)",
-      "Edit(./.claude/settings.json)"
+      "Edit(./.claude/settings.json)",
+      "Read(~/AppData/Local/AgentStarterKit/**)",
+      "Edit(~/AppData/Local/AgentStarterKit/**)"
     ]
   }
 }

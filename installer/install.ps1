@@ -25,12 +25,22 @@
   일부 단계만 돌릴 때 씀. 비우면 10단계 전부.
 
 .PARAMETER PacksSelected
-  10단계(목적별 작업 팩)용 — 쉼표로 구분한 팩 id 목록(예: 'ask-basic,ask-video').
+  10단계(목적별 작업 팩)용 — 쉼표로 구분한 팩 id 목록(packs.json 의 id 필드, plugin 이름이
+  아님 — 예: 'basic,video'. 10.1 수정: 예전엔 'ask-basic,ask-video' 로 잘못 적혀 있었는데,
+  실제 id 는 plugin 과 다르다 — 이 설명대로 'ask-basic' 을 넘기면 카탈로그에 없는 id 라
+  "선택 안 됨"으로 처리되어 설치돼 있던 팩이 제거된다).
   안 주면 그 단계가 GUI 가 남겨둔 packs-selected.json 또는 기본 팩만으로 진행.
 
 .PARAMETER PacksSource
   10단계 카탈로그/마켓플레이스 출처를 로컬 경로나 다른 깃헙 저장소로 바꿈 —
   ASK_TEST_MODE=1 일 때만 허용(-ApiBase 와 같은 규칙).
+
+.PARAMETER PacksAutoUpdate
+  10단계 — 팩 마켓플레이스 자동 업데이트. 'true'/'false' 문자열(2차 보안점검 1.1(가)/5.1
+  수정으로 기본은 꺼짐). [switch] 가 아닌 이유는 10-packs.ps1 상단 주석 참고 — "꺼짐을
+  명시적으로 골랐다"와 "이번엔 아무 선택도 안 했다(이전 값 유지)"를 구분해야 해서다.
+  비우면(기본) 이전 settings.json 값을 그대로 이어간다. 팩 화면의 "팩 자동 업데이트"
+  체크박스 상태가 이 값으로 그대로 넘어온다.
 #>
 param(
     [string]$BotToken,
@@ -39,6 +49,7 @@ param(
     [string]$StepsOnly,
     [string]$PacksSelected,
     [string]$PacksSource,
+    [string]$PacksAutoUpdate,
     [switch]$DryRun
 )
 
@@ -60,7 +71,7 @@ $steps = @(
     @{ Name = '07-telegram-plugin'; Script = '07-telegram-plugin.ps1'; ExtraParams = @{} }
     @{ Name = '08-workspace'; Script = '08-workspace.ps1'; ExtraParams = @{ AskHome = $AskHome } }
     @{ Name = '09-launcher-autostart'; Script = '09-launcher-autostart.ps1'; ExtraParams = @{ AskHome = $AskHome } }
-    @{ Name = '10-packs'; Script = '10-packs.ps1'; ExtraParams = @{ AskHome = $AskHome; PacksSelected = $PacksSelected; PacksSource = $PacksSource } }
+    @{ Name = '10-packs'; Script = '10-packs.ps1'; ExtraParams = @{ AskHome = $AskHome; PacksSelected = $PacksSelected; PacksSource = $PacksSource; PacksAutoUpdate = $PacksAutoUpdate } }
 )
 
 if ($StepsOnly) {

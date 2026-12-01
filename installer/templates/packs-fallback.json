@@ -18,7 +18,8 @@
       {
         "env": "ELEVENLABS_API_KEY",
         "label": "ElevenLabs 음성 API 키 (더 자연스러운 TTS, 선택)",
-        "how_to_get": "https://elevenlabs.io 가입 → Profile → API Key. 키가 없으면 윈도우 내장 음성(System.Speech)으로 자동 대체됩니다.",
+        "how_to_get": "가입 → Profile → API Key. 키가 없으면 윈도우 내장 음성(System.Speech)으로 자동 대체됩니다.",
+        "url": "https://elevenlabs.io",
         "optional": true
       }
     ],
@@ -39,7 +40,8 @@
       {
         "env": "ELEVENLABS_API_KEY",
         "label": "ElevenLabs 음성 API 키 (더 자연스러운 TTS, 선택)",
-        "how_to_get": "https://elevenlabs.io 가입 → Profile → API Key. 키가 없으면 윈도우 내장 음성(System.Speech)으로 자동 대체됩니다.",
+        "how_to_get": "가입 → Profile → API Key. 키가 없으면 윈도우 내장 음성(System.Speech)으로 자동 대체됩니다.",
+        "url": "https://elevenlabs.io",
         "optional": true
       }
     ],
@@ -60,13 +62,15 @@
       {
         "env": "COUPANG_ACCESS_KEY",
         "label": "쿠팡 파트너스 Open API Access Key (선택, 누적 매출 15만원 이상 + 최종승인 후에만 발급됨)",
-        "how_to_get": "https://partners.coupang.com → 이용 가이드 → Open API. 최종승인 전에는 발급 버튼 자체가 비활성화되어 있습니다 — 그 전까지는 파트너스 사이트에서 링크를 직접 만들면 됩니다.",
+        "how_to_get": "이용 가이드 → Open API. 최종승인 전에는 발급 버튼 자체가 비활성화되어 있습니다 — 그 전까지는 파트너스 사이트에서 링크를 직접 만들면 됩니다.",
+        "url": "https://partners.coupang.com",
         "optional": true
       },
       {
         "env": "COUPANG_SECRET_KEY",
         "label": "쿠팡 파트너스 Open API Secret Key (선택, Access Key와 함께 발급)",
-        "how_to_get": "https://partners.coupang.com → 이용 가이드 → Open API (Access Key와 같은 화면에서 발급)",
+        "how_to_get": "이용 가이드 → Open API (Access Key와 같은 화면에서 발급)",
+        "url": "https://partners.coupang.com",
         "optional": true
       }
     ],

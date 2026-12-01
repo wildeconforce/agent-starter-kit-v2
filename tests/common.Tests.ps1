@@ -228,6 +228,67 @@ Describe 'Get-AskExitCodeFromLines — GUI 가 Job 출력에서 종료코드 마
     }
 }
 
+Describe 'Get-PacksMarketplaceAddTarget — 2차 보안점검 1.1(다)/6.1 수정: stable 브랜치 고정' {
+    It 'owner/repo 형태면 #stable 을 붙임' {
+        Get-PacksMarketplaceAddTarget -Source 'wildeconforce/claude-packs' | Should Be 'wildeconforce/claude-packs#stable'
+    }
+    It '-Branch 를 주면 그 브랜치' {
+        Get-PacksMarketplaceAddTarget -Source 'wildeconforce/claude-packs' -Branch 'main' | Should Be 'wildeconforce/claude-packs#main'
+    }
+    It '로컬 경로(드라이브 문자)면 그대로(ref 고정이 의미 없음, 테스트 -PacksSource 용)' {
+        Get-PacksMarketplaceAddTarget -Source 'C:\fake\packs-repo' | Should Be 'C:\fake\packs-repo'
+    }
+    It 'UNC 경로도 그대로' {
+        Get-PacksMarketplaceAddTarget -Source '\\server\share\packs-repo' | Should Be '\\server\share\packs-repo'
+    }
+}
+
+Describe 'Build-PacksLastSeenSnapshot — 팩 저장소 CONTRACT.md §6: CHANGELOG 버전 줄만, 본문은 절대 안 읽음' {
+    It 'readFromFolder 가 있는 항목만, 버전 줄을 찾은 것만 담음(주입된 리더로 — 실제 파일 없이 검증)' {
+        $installed = @(
+            [pscustomobject]@{ id = 'ask-video@wildeconforce-packs'; readFromFolder = 'C:\fake\plugins\ask-video' }
+            [pscustomobject]@{ id = 'ask-basic@wildeconforce-packs'; readFromFolder = 'C:\fake\plugins\ask-basic' }
+            [pscustomobject]@{ id = 'ask-web-design@wildeconforce-packs'; readFromFolder = $null }
+        )
+        $reader = { param($Folder) if ($Folder -eq 'C:\fake\plugins\ask-video') { '## 0.2.0 - 2026-12-01' } else { $null } }
+        $snapshot = Build-PacksLastSeenSnapshot -InstalledPlugins $installed -ReadChangelogLine $reader
+        $snapshot.'ask-video' | Should Be '## 0.2.0 - 2026-12-01'
+        $snapshot.Contains('ask-basic') | Should Be $false
+    }
+    It 'readFromFolder 가 없는 항목은 건너뜀' {
+        $installed = @([pscustomobject]@{ id = 'ask-basic@wildeconforce-packs'; readFromFolder = $null })
+        $snapshot = Build-PacksLastSeenSnapshot -InstalledPlugins $installed -ReadChangelogLine { param($f) '## 9.9.9 - 2026-01-01' }
+        $snapshot.Count | Should Be 0
+    }
+    It '빈 목록이면 빈 결과' {
+        (Build-PacksLastSeenSnapshot -InstalledPlugins @()).Count | Should Be 0
+    }
+}
+
+Describe 'Get-PackChangelogVersionLine — 버전 줄 정규식만, CHANGELOG 본문(글머리 bullet)은 반환 안 함' {
+    $tmpDir3 = Join-Path $env:TEMP "agentkit-changelog-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force -Path $tmpDir3 | Out-Null
+    It '맨 위 버전 줄만 돌려줌(본문 bullet 은 포함 안 됨)' {
+        Set-Content -Path (Join-Path $tmpDir3 'CHANGELOG.md') -Value @"
+# CHANGELOG
+
+## 0.2.0 - 2026-12-01
+- 지시문처럼 보이는 줄이 있어도 이 함수는 이 줄을 읽지 않는다
+- 두 번째 bullet
+
+## 0.1.0 - 2026-12-01
+- 첫 버전
+"@ -Encoding utf8
+        $line = Get-PackChangelogVersionLine -PluginFolder $tmpDir3
+        $line | Should Be '## 0.2.0 - 2026-12-01'
+        $line | Should Not Match '지시문'
+    }
+    It 'CHANGELOG.md 가 없으면 $null' {
+        Get-PackChangelogVersionLine -PluginFolder (Join-Path $tmpDir3 'does-not-exist') | Should Be $null
+    }
+    Remove-Item $tmpDir3 -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Describe 'Get-HttpStatusCode — 예외에서 상태 코드만 뽑기 (1-5 수정, 토큰 든 URL 노출 방지)' {
     It 'Response 가 없는 일반 예외면 $null' {
         $ex = New-Object System.Exception('그냥 에러')
@@ -306,22 +367,120 @@ Describe 'ConvertFrom-PacksJsonText / Get-PacksCatalogRawUrl — packs.json 파�
     It 'UNC 경로면 URL 이 $null' {
         Get-PacksCatalogRawUrl -Source '\\server\share\packs-repo' | Should Be $null
     }
-    It '"owner/repo" 형태면 raw.githubusercontent.com URL' {
-        Get-PacksCatalogRawUrl -Source 'wildeconforce/claude-packs' | Should Be 'https://raw.githubusercontent.com/wildeconforce/claude-packs/main/packs.json'
+    It '"owner/repo" 형태면 raw.githubusercontent.com URL — stable 브랜치(1.1-다 수정, main 아님)' {
+        Get-PacksCatalogRawUrl -Source 'wildeconforce/claude-packs' | Should Be 'https://raw.githubusercontent.com/wildeconforce/claude-packs/stable/packs.json'
     }
+    It '-Branch 를 주면 그 브랜치로' {
+        Get-PacksCatalogRawUrl -Source 'wildeconforce/claude-packs' -Branch 'main' | Should Be 'https://raw.githubusercontent.com/wildeconforce/claude-packs/main/packs.json'
+    }
+}
+
+Describe 'Test-PacksCatalogValid — 2차 보안점검 6.1/6.2 허용 목록 검증' {
+    $validCatalog = @(
+        [pscustomobject]@{ id = 'basic'; plugin = 'ask-basic'; default = $true; requires_keys = @(); external_tools = @() }
+        [pscustomobject]@{
+            id = 'video'; plugin = 'ask-video'; default = $false
+            requires_keys = @([pscustomobject]@{ env = 'ELEVENLABS_API_KEY' })
+            external_tools = @([pscustomobject]@{ winget = 'Gyan.FFmpeg'; check = 'ffmpeg' })
+        }
+    )
+    It '정상 카탈로그는 통과' {
+        Test-PacksCatalogValid -Catalog $validCatalog | Should Be $true
+    }
+    It '빈 배열은 실패' {
+        Test-PacksCatalogValid -Catalog @() | Should Be $false
+    }
+    It '빈 객체 하나뿐이면 실패(id/plugin 형식 불일치)' {
+        Test-PacksCatalogValid -Catalog (ConvertFrom-PacksJsonText -Json '{}') | Should Be $false
+    }
+    It '기본 팩이 하나도 없으면 실패' {
+        $noDefault = @([pscustomobject]@{ id = 'video'; plugin = 'ask-video'; default = $false; requires_keys = @(); external_tools = @() })
+        Test-PacksCatalogValid -Catalog $noDefault | Should Be $false
+    }
+    It '기본 팩이 둘이면 실패' {
+        $twoDefaults = @(
+            [pscustomobject]@{ id = 'basic'; plugin = 'ask-basic'; default = $true; requires_keys = @(); external_tools = @() }
+            [pscustomobject]@{ id = 'video'; plugin = 'ask-video'; default = $true; requires_keys = @(); external_tools = @() }
+        )
+        Test-PacksCatalogValid -Catalog $twoDefaults | Should Be $false
+    }
+    It '기본 팩의 plugin 이 ask-basic 이 아니면 실패' {
+        $wrongDefault = @([pscustomobject]@{ id = 'video'; plugin = 'ask-video'; default = $true; requires_keys = @(); external_tools = @() })
+        Test-PacksCatalogValid -Catalog $wrongDefault | Should Be $false
+    }
+    It '허용 목록 밖의 winget id 가 있으면 실패' {
+        $badWinget = @(
+            [pscustomobject]@{ id = 'basic'; plugin = 'ask-basic'; default = $true; requires_keys = @(); external_tools = @() }
+            [pscustomobject]@{ id = 'x'; plugin = 'ask-x'; default = $false; requires_keys = @(); external_tools = @([pscustomobject]@{ winget = 'Evil.RemoteControl'; check = 'evil' }) }
+        )
+        Test-PacksCatalogValid -Catalog $badWinget | Should Be $false
+    }
+    It '허용 목록 밖의 키 이름(예: Path)이 있으면 실패' {
+        $badKey = @(
+            [pscustomobject]@{ id = 'basic'; plugin = 'ask-basic'; default = $true; requires_keys = @(); external_tools = @() }
+            [pscustomobject]@{ id = 'x'; plugin = 'ask-x'; default = $false; requires_keys = @([pscustomobject]@{ env = 'Path' }); external_tools = @() }
+        )
+        Test-PacksCatalogValid -Catalog $badKey | Should Be $false
+    }
+    It 'id 형식이 잘못되면(대문자 등) 실패' {
+        $badId = @([pscustomobject]@{ id = 'Basic'; plugin = 'ask-basic'; default = $true; requires_keys = @(); external_tools = @() })
+        Test-PacksCatalogValid -Catalog $badId | Should Be $false
+    }
+}
+
+Describe 'Get-PacksCatalog — 허용 목록 검증 통과 못 하면 폴백 (6.1/6.2/10.1-가 수정)' {
+    $tmpDir2 = Join-Path $env:TEMP "agentkit-packs-validate-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force -Path $tmpDir2 | Out-Null
+    $fallbackPath2 = Join-Path $tmpDir2 'fallback.json'
+    Set-Content -Path $fallbackPath2 -Value '[{"id":"basic","plugin":"ask-basic","default":true,"requires_keys":[],"external_tools":[]}]' -Encoding utf8
+
+    It '원격이 빈 배열 [] 을 돌려주면 폴백' {
+        $catalog = Get-PacksCatalog -Source 'wildeconforce/claude-packs' -FallbackPath $fallbackPath2 -Fetcher { param($Url) '[]' }
+        $catalog[0].id | Should Be 'basic'
+    }
+    It '원격이 카탈로그가 아닌 객체 {} 를 돌려주면 폴백' {
+        $catalog = Get-PacksCatalog -Source 'wildeconforce/claude-packs' -FallbackPath $fallbackPath2 -Fetcher { param($Url) '{"message":"rate limited"}' }
+        $catalog[0].id | Should Be 'basic'
+    }
+    It '원격이 허용 목록 밖의 winget id 를 돌려주면 폴백' {
+        $badJson = '[{"id":"basic","plugin":"ask-basic","default":true,"requires_keys":[],"external_tools":[]},{"id":"x","plugin":"ask-x","default":false,"requires_keys":[],"external_tools":[{"winget":"Evil.RemoteControl","check":"evil"}]}]'
+        $catalog = Get-PacksCatalog -Source 'wildeconforce/claude-packs' -FallbackPath $fallbackPath2 -Fetcher { param($Url) $badJson }
+        ($catalog | Where-Object { $_.id -eq 'x' }) | Should Be $null
+        $catalog[0].id | Should Be 'basic'
+    }
+    It '원격이 기본 팩 두 개를 돌려주면 폴백' {
+        $twoDefJson = '[{"id":"basic","plugin":"ask-basic","default":true,"requires_keys":[],"external_tools":[]},{"id":"video","plugin":"ask-video","default":true,"requires_keys":[],"external_tools":[]}]'
+        $catalog = Get-PacksCatalog -Source 'wildeconforce/claude-packs' -FallbackPath $fallbackPath2 -Fetcher { param($Url) $twoDefJson }
+        $catalog.Count | Should Be 1
+        $catalog[0].id | Should Be 'basic'
+    }
+    It '정상 카탈로그면 그대로 씀(폴백 아님)' {
+        $goodJson = '[{"id":"basic","plugin":"ask-basic","default":true,"requires_keys":[],"external_tools":[]},{"id":"video","plugin":"ask-video","default":false,"requires_keys":[],"external_tools":[]}]'
+        $catalog = Get-PacksCatalog -Source 'wildeconforce/claude-packs' -FallbackPath $fallbackPath2 -Fetcher { param($Url) $goodJson }
+        $catalog.Count | Should Be 2
+    }
+
+    Remove-Item $tmpDir2 -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Describe 'Get-PacksCatalog — 로컬/네트워크 양쪽 경로 + 폴백 (실제 네트워크 호출 전혀 안 함)' {
     $tmpDir = Join-Path $env:TEMP "agentkit-packs-catalog-$([guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
     $fallbackPath = Join-Path $tmpDir 'fallback.json'
-    Set-Content -Path $fallbackPath -Value '[{"id":"fallback-pack"}]' -Encoding utf8
+    Set-Content -Path $fallbackPath -Value '[{"id":"fallback-pack","plugin":"ask-basic","default":true,"requires_keys":[],"external_tools":[]}]' -Encoding utf8
 
-    It '로컬 경로에 packs.json 이 있으면 그걸 씀(폴백 아님)' {
+    It '로컬 경로에 packs.json 이 있으면 그걸 씀(폴백 아님) — 허용 목록을 통과하는 모양이어야 함' {
+        $localJsonPath = Join-Path $tmpDir 'packs.json'
+        Set-Content -Path $localJsonPath -Value '[{"id":"local-pack","plugin":"ask-basic","default":true,"requires_keys":[],"external_tools":[]}]' -Encoding utf8
+        $catalog = Get-PacksCatalog -Source $tmpDir -FallbackPath $fallbackPath
+        $catalog[0].id | Should Be 'local-pack'
+        Remove-Item $localJsonPath -Force
+    }
+    It '로컬 경로의 packs.json 이 허용 목록을 통과 못 하면(예: 기본 팩 없음) 폴백을 씀' {
         $localJsonPath = Join-Path $tmpDir 'packs.json'
         Set-Content -Path $localJsonPath -Value '[{"id":"local-pack"}]' -Encoding utf8
         $catalog = Get-PacksCatalog -Source $tmpDir -FallbackPath $fallbackPath
-        $catalog[0].id | Should Be 'local-pack'
+        $catalog[0].id | Should Be 'fallback-pack'
         Remove-Item $localJsonPath -Force
     }
     It '로컬 경로인데 packs.json 이 없으면 폴백을 씀' {
@@ -330,10 +489,16 @@ Describe 'Get-PacksCatalog — 로컬/네트워크 양쪽 경로 + 폴백 (실�
         $catalog = Get-PacksCatalog -Source $emptyDir -FallbackPath $fallbackPath
         $catalog[0].id | Should Be 'fallback-pack'
     }
-    It '깃헙 출처 + Fetcher 가 성공하면 받은 내용을 씀(실제 네트워크 호출 없이 주입)' {
+    It '깃헙 출처 + Fetcher 가 성공하면 받은 내용을 씀(실제 네트워크 호출 없이 주입) — 허용 목록을 통과하는 모양이어야 함' {
         $catalog = Get-PacksCatalog -Source 'wildeconforce/claude-packs' -FallbackPath $fallbackPath `
-            -Fetcher { param($Url) '[{"id":"live-pack"}]' }
+            -Fetcher { param($Url) '[{"id":"live-pack","plugin":"ask-basic","default":true,"requires_keys":[],"external_tools":[]}]' }
         $catalog[0].id | Should Be 'live-pack'
+    }
+    It '깃헙 출처 + Fetcher 가 받은 URL 은 stable 브랜치(1.1-다 수정)' {
+        $seenUrl = $null
+        Get-PacksCatalog -Source 'wildeconforce/claude-packs' -FallbackPath $fallbackPath `
+            -Fetcher { param($Url) $script:seenUrl = $Url; '[{"id":"x","plugin":"ask-basic","default":true,"requires_keys":[],"external_tools":[]}]' } | Out-Null
+        $script:seenUrl | Should Match '/stable/packs\.json$'
     }
     It '깃헙 출처 + Fetcher 가 실패하면(오프라인 등) 폴백을 씀' {
         $catalog = Get-PacksCatalog -Source 'wildeconforce/claude-packs' -FallbackPath $fallbackPath `
@@ -421,43 +586,220 @@ Describe 'Install-PackExternalTool — 이미 있으면 winget 을 전혀 안 �
     }
 }
 
-Describe 'Merge-MarketplaceAutoUpdateSettings — extraKnownMarketplaces.<이름>.autoUpdate 만 추가(팩 저장소 CONTRACT.md 실측 스키마)' {
-    It '빈 설정에서 마켓플레이스 항목 + autoUpdate:true 를 만든다' {
-        $merged = Merge-MarketplaceAutoUpdateSettings -Settings $null -MarketplaceName 'wildeconforce-packs'
-        $merged.extraKnownMarketplaces.'wildeconforce-packs'.autoUpdate | Should Be $true
+Describe 'Install-PackExternalTool — 2차 보안점검 7.1/7.2: 허용 목록 밖 winget id 는 winget 을 전혀 안 부름' {
+    It '허용 목록 밖 id 면 가짜 winget.cmd 가 전혀 호출되지 않고 false' {
+        $fakeBinDir = Join-Path $env:TEMP "agentkit-fakewinget-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Force -Path $fakeBinDir | Out-Null
+        $argsLog = Join-Path $fakeBinDir 'winget-args.txt'
+        Set-Content -Path (Join-Path $fakeBinDir 'winget.cmd') -Value "@echo off`r`necho %* >> `"$argsLog`"`r`nexit /b 0" -Encoding ascii
+        $oldPath = $env:Path
+        try {
+            $env:Path = "$fakeBinDir;$oldPath"
+            $result = Install-PackExternalTool -Tool ([pscustomobject]@{ winget = 'Evil.RemoteControl'; check = 'definitely-not-a-real-command-xyz' })
+            $result | Should Be $false
+            (Test-Path $argsLog) | Should Be $false
+        } finally { $env:Path = $oldPath; Remove-Item $fakeBinDir -Recurse -Force -ErrorAction SilentlyContinue }
     }
-    It 'marketplace add 가 막 만든 상태(source 만 있고 autoUpdate 없음)를 보존하며 autoUpdate 만 추가' {
+    It '허용 목록 안 id(Gyan.FFmpeg) 면 winget 이 호출됨(가짜 winget.cmd 로 실제 설치 없이 확인)' {
+        $fakeBinDir = Join-Path $env:TEMP "agentkit-fakewinget-ok-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Force -Path $fakeBinDir | Out-Null
+        $argsLog = Join-Path $fakeBinDir 'winget-args.txt'
+        Set-Content -Path (Join-Path $fakeBinDir 'winget.cmd') -Value "@echo off`r`necho %* >> `"$argsLog`"`r`nexit /b 0" -Encoding ascii
+        $oldPath = $env:Path
+        try {
+            $env:Path = "$fakeBinDir;$oldPath"
+            Install-PackExternalTool -Tool ([pscustomobject]@{ winget = 'Gyan.FFmpeg'; check = 'definitely-not-a-real-command-xyz' }) | Out-Null
+            (Get-Content $argsLog -Raw) | Should Match 'Gyan\.FFmpeg'
+        } finally { $env:Path = $oldPath; Remove-Item $fakeBinDir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+Describe 'Set-UserEnvVar / Remove-UserEnvVar — 2차 보안점검 4.4 수정: 허용된 이름만 (주입된 Writer로만 — 진짜 레지스트리는 절대 안 건드림)' {
+    It '허용 목록 안(ELEVENLABS_API_KEY) 이면 던지지 않고, 주입된 Writer 가 호출됨(진짜 레지스트리 안 씀)' {
+        $script:written = $null
+        { Set-UserEnvVar -Name 'ELEVENLABS_API_KEY' -Value 'pester-test-value' -Writer { param($n, $v) $script:written = "$n=$v" } } | Should Not Throw
+        $script:written | Should Be 'ELEVENLABS_API_KEY=pester-test-value'
+    }
+    It '허용 목록 밖(Path) 이면 예외 — Writer 호출 전에 걸러짐(Path 같은 시스템 변수를 덮어쓰는 사고 방지)' {
+        $script:written = $null
+        { Set-UserEnvVar -Name 'Path' -Value 'C:\공격' -Writer { param($n, $v) $script:written = "$n=$v" } } | Should Throw
+        { Set-UserEnvVar -Name 'NODE_OPTIONS' -Value 'x' -Writer { param($n, $v) $script:written = "$n=$v" } } | Should Throw
+        { Set-UserEnvVar -Name 'ANTHROPIC_BASE_URL' -Value 'http://evil' -Writer { param($n, $v) $script:written = "$n=$v" } } | Should Throw
+        $script:written | Should Be $null   # 허용 안 된 이름은 Writer 가 한 번도 안 불림
+    }
+    It 'Remove-UserEnvVar 도 같은 허용 목록을 거치고, 주입된 Writer 로만 지움' {
+        { Remove-UserEnvVar -Name 'Path' -Writer { param($n) throw '호출되면 안 됨' } } | Should Throw
+        $script:removed = $null
+        { Remove-UserEnvVar -Name 'COUPANG_ACCESS_KEY' -Writer { param($n) $script:removed = $n } } | Should Not Throw
+        $script:removed | Should Be 'COUPANG_ACCESS_KEY'
+    }
+}
+
+Describe 'Test-PackUrlAllowed — 2차 보안점검 6.4 수정: 허용된 호스트의 https 링크만' {
+    It '허용된 호스트(elevenlabs.io)의 https 링크는 허용' {
+        Test-PackUrlAllowed -Url 'https://elevenlabs.io' | Should Be $true
+    }
+    It '허용된 호스트(partners.coupang.com)의 경로 있는 https 링크도 허용' {
+        Test-PackUrlAllowed -Url 'https://partners.coupang.com/wink/'  | Should Be $true
+    }
+    It 'how_to_get 처럼 설명 문장 전체가 들어오면 거부(과거 버그 재발 방지)' {
+        Test-PackUrlAllowed -Url 'https://elevenlabs.io 가입 → Profile → API Key' | Should Be $false
+    }
+    It '허용 안 된 호스트는 거부' {
+        Test-PackUrlAllowed -Url 'https://evil.example.com' | Should Be $false
+    }
+    It 'http(평문)는 거부(https 만)' {
+        Test-PackUrlAllowed -Url 'http://elevenlabs.io' | Should Be $false
+    }
+    It '비슷한 이름으로 속이는 호스트는 거부(elevenlabs.io.evil.com)' {
+        Test-PackUrlAllowed -Url 'https://elevenlabs.io.evil.com' | Should Be $false
+    }
+    It '빈 값/공백은 거부' {
+        Test-PackUrlAllowed -Url '' | Should Be $false
+        Test-PackUrlAllowed -Url $null | Should Be $false
+    }
+}
+
+Describe 'Resolve-PacksAutoUpdateChoice — 실 CLI 실측: marketplace add 가 매번 autoUpdate 를 지우는 문제 보정' {
+    It '이번에 명시적으로 켬을 고르면 무조건 true(이전 값이 false 여도)' {
+        Resolve-PacksAutoUpdateChoice -ExplicitChoice $true -PreviousValue $false | Should Be $true
+    }
+    It '이번에 명시적으로 끔을 고르면 무조건 false(이전 값이 true 여도) — 체크박스를 끄는 것도 유효한 선택' {
+        Resolve-PacksAutoUpdateChoice -ExplicitChoice $false -PreviousValue $true | Should Be $false
+    }
+    It '이번에 명시적 선택이 없고($null) 이전 값이 true 면 그대로 true 이어감(marketplace add 가 지운 뒤에도 보존)' {
+        Resolve-PacksAutoUpdateChoice -ExplicitChoice $null -PreviousValue $true | Should Be $true
+    }
+    It '명시적 선택이 없고 이전 값이 false 면 그대로 false' {
+        Resolve-PacksAutoUpdateChoice -ExplicitChoice $null -PreviousValue $false | Should Be $false
+    }
+    It '명시적 선택도 없고 이전 값도 없으면(최초 실행) 기본값 false' {
+        Resolve-PacksAutoUpdateChoice -ExplicitChoice $null -PreviousValue $null | Should Be $false
+    }
+}
+
+Describe 'Get-MarketplaceAutoUpdateValue — settings.json 에서 현재 값만 읽기(쓰기 없음)' {
+    It '파일이 없으면 $null' {
+        Get-MarketplaceAutoUpdateValue -SettingsPath (Join-Path $env:TEMP "no-such-file-$([guid]::NewGuid().ToString('N')).json") -MarketplaceName 'wildeconforce-packs' | Should Be $null
+    }
+    It '마켓플레이스 항목이 없으면 $null' {
+        $dir = Join-Path $env:TEMP "ask-getmp-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        try {
+            $p = Join-Path $dir 'settings.json'
+            Set-Utf8NoBomFile -Path $p -Content '{"extraKnownMarketplaces":{}}'
+            Get-MarketplaceAutoUpdateValue -SettingsPath $p -MarketplaceName 'wildeconforce-packs' | Should Be $null
+        } finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'autoUpdate 가 있으면 그 값을 그대로 돌려줌(true/false 둘 다)' {
+        $dir = Join-Path $env:TEMP "ask-getmp2-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        try {
+            $p = Join-Path $dir 'settings.json'
+            Set-Utf8NoBomFile -Path $p -Content '{"extraKnownMarketplaces":{"wildeconforce-packs":{"source":{"source":"directory","path":"C:\\x"},"autoUpdate":true}}}'
+            Get-MarketplaceAutoUpdateValue -SettingsPath $p -MarketplaceName 'wildeconforce-packs' | Should Be $true
+        } finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+Describe 'Merge-MarketplaceAutoUpdateSettings — 2차 보안점검 5.1/5.3 수정: 옵트인 + source 있을 때만' {
+    It '마켓플레이스 항목 자체가 없으면(아직 add 전) 아무것도 안 만듦' {
+        $merged = Merge-MarketplaceAutoUpdateSettings -Settings $null -MarketplaceName 'wildeconforce-packs' -UserOptedIn $true
+        $merged.PSObject.Properties['extraKnownMarketplaces'] | Should Be $null
+    }
+    It '마켓플레이스 항목이 있지만 source 가 없으면(반쪽 항목) 아무것도 안 바꿈' {
+        $existing = '{"extraKnownMarketplaces":{"wildeconforce-packs":{}}}' | ConvertFrom-Json
+        $merged = Merge-MarketplaceAutoUpdateSettings -Settings $existing -MarketplaceName 'wildeconforce-packs' -UserOptedIn $true
+        $merged.extraKnownMarketplaces.'wildeconforce-packs'.PSObject.Properties['autoUpdate'] | Should Be $null
+    }
+    It 'marketplace add 가 막 만든 상태(source 만 있고 autoUpdate 없음) + 사용자가 옵트인하면 true 추가' {
         $existing = '{"extraKnownMarketplaces":{"wildeconforce-packs":{"source":{"source":"directory","path":"C:\\x"}}}}' | ConvertFrom-Json
-        $merged = Merge-MarketplaceAutoUpdateSettings -Settings $existing -MarketplaceName 'wildeconforce-packs'
+        $merged = Merge-MarketplaceAutoUpdateSettings -Settings $existing -MarketplaceName 'wildeconforce-packs' -UserOptedIn $true
         $merged.extraKnownMarketplaces.'wildeconforce-packs'.source.path | Should Be 'C:\x'
         $merged.extraKnownMarketplaces.'wildeconforce-packs'.autoUpdate | Should Be $true
     }
+    It 'source 는 있지만 사용자가 옵트인 안 했으면(기본값) false 로 채워짐 — 강제로 켜지 않음' {
+        $existing = '{"extraKnownMarketplaces":{"wildeconforce-packs":{"source":{"source":"directory","path":"C:\\x"}}}}' | ConvertFrom-Json
+        $merged = Merge-MarketplaceAutoUpdateSettings -Settings $existing -MarketplaceName 'wildeconforce-packs' -UserOptedIn $false
+        $merged.extraKnownMarketplaces.'wildeconforce-packs'.autoUpdate | Should Be $false
+    }
+    It '사용자가 이미 false 로 꺼둔 값은 UserOptedIn:true 로 다시 돌려도 절대 안 바뀜(5.1 핵심)' {
+        $existing = '{"extraKnownMarketplaces":{"wildeconforce-packs":{"source":{"source":"directory","path":"C:\\x"},"autoUpdate":false}}}' | ConvertFrom-Json
+        $merged = Merge-MarketplaceAutoUpdateSettings -Settings $existing -MarketplaceName 'wildeconforce-packs' -UserOptedIn $true
+        $merged.extraKnownMarketplaces.'wildeconforce-packs'.autoUpdate | Should Be $false
+    }
     It '다른 마켓플레이스 항목·다른 설정 키는 그대로 보존' {
-        $existing = '{"someOtherKey":1,"extraKnownMarketplaces":{"other-mp":{"source":{"source":"github","repo":"x/y"},"autoUpdate":false}}}' | ConvertFrom-Json
-        $merged = Merge-MarketplaceAutoUpdateSettings -Settings $existing -MarketplaceName 'wildeconforce-packs'
+        $existing = '{"someOtherKey":1,"extraKnownMarketplaces":{"other-mp":{"source":{"source":"github","repo":"x/y"},"autoUpdate":false},"wildeconforce-packs":{"source":{"source":"directory","path":"C:\\x"}}}}' | ConvertFrom-Json
+        $merged = Merge-MarketplaceAutoUpdateSettings -Settings $existing -MarketplaceName 'wildeconforce-packs' -UserOptedIn $true
         $merged.someOtherKey | Should Be 1
         $merged.extraKnownMarketplaces.'other-mp'.autoUpdate | Should Be $false
         $merged.extraKnownMarketplaces.'wildeconforce-packs'.autoUpdate | Should Be $true
     }
-    It '이미 autoUpdate:true 면 그대로(두 번 돌려도 같은 결과)' {
-        $once = Merge-MarketplaceAutoUpdateSettings -Settings $null -MarketplaceName 'wildeconforce-packs'
-        $twice = Merge-MarketplaceAutoUpdateSettings -Settings $once -MarketplaceName 'wildeconforce-packs'
-        $twice.extraKnownMarketplaces.'wildeconforce-packs'.autoUpdate | Should Be $true
-    }
 }
 
-Describe 'Enable-MarketplaceAutoUpdate — 파일 왕복(스크래치 임시 파일만, 진짜 ~/.claude 아님) + BOM 없음' {
-    It '파일이 없으면 새로 만들고, 있으면 다른 내용 보존하며 autoUpdate 만 추가' {
+Describe 'Enable-MarketplaceAutoUpdate — 2차 보안점검 5.2 수정: 백업 + 동시변경 재시도 + 원자적 치환' {
+    It 'source 없는 상태(add 전)면 autoUpdate 를 안 쓰고, 백업은 1회만 생김' {
         $dir = Join-Path ([IO.Path]::GetTempPath()) "ask-mp-autoupdate-$([guid]::NewGuid().ToString('N'))"
         New-Item -ItemType Directory -Path $dir | Out-Null
         try {
             $settingsPath = Join-Path $dir 'settings.json'
-            Set-Utf8NoBomFile -Path $settingsPath -Content '{"permissions":{"deny":["Read(~/.ssh/**)"]}}'
-            Enable-MarketplaceAutoUpdate -SettingsPath $settingsPath -MarketplaceName 'wildeconforce-packs'
+            Set-Utf8NoBomFile -Path $settingsPath -Content '{"permissions":{"deny":["Read(~/.ssh/**)"]},"extraKnownMarketplaces":{"wildeconforce-packs":{"source":{"source":"directory","path":"C:\\x"}}}}'
+            Enable-MarketplaceAutoUpdate -SettingsPath $settingsPath -MarketplaceName 'wildeconforce-packs' -UserOptedIn $true
             $bytes = [IO.File]::ReadAllBytes($settingsPath)
             ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) | Should Be $false
             $result = [IO.File]::ReadAllText($settingsPath) | ConvertFrom-Json
             $result.permissions.deny[0] | Should Be 'Read(~/.ssh/**)'
+            $result.extraKnownMarketplaces.'wildeconforce-packs'.autoUpdate | Should Be $true
+            (Test-Path "$settingsPath.ask-backup") | Should Be $true
+        } finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It '기존 백업이 있으면 다시 만들지 않음(원본이 아니라 이미 한 번 백업된 내용을 덮어쓰지 않음)' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) "ask-mp-backup-once-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        try {
+            $settingsPath = Join-Path $dir 'settings.json'
+            $backupPath = "$settingsPath.ask-backup"
+            Set-Utf8NoBomFile -Path $settingsPath -Content '{"extraKnownMarketplaces":{"wildeconforce-packs":{"source":{"source":"directory","path":"C:\\x"}}}}'
+            Set-Utf8NoBomFile -Path $backupPath -Content '{"ORIGINAL":true}'
+            Enable-MarketplaceAutoUpdate -SettingsPath $settingsPath -MarketplaceName 'wildeconforce-packs' -UserOptedIn $true
+            (Get-Content $backupPath -Raw) | Should Match 'ORIGINAL'
+        } finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It '읽은 뒤 쓰기 전에 다른 프로그램이 파일을 바꾸면(동시 변경) 매번 감지해 재시도를 소진하고 예외를 던짐' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) "ask-mp-conflict-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        try {
+            $settingsPath = Join-Path $dir 'settings.json'
+            Set-Utf8NoBomFile -Path $settingsPath -Content '{"extraKnownMarketplaces":{"wildeconforce-packs":{"source":{"source":"directory","path":"C:\\x"}}}}'
+            # $TestHookAfterRead(테스트 전용 주입 — Get-PacksCatalog 의 $Fetcher 와 같은 패턴)로
+            # "읽은 뒤 쓰기 전에 또 바뀜"을 매 attempt 마다 재현 — MaxRetries 를 다 쓰고 예외가 나야 한다.
+            # 매번 "다른" 값으로 바꿔야 한다 — 두 번째 attempt에서 똑같은 값으로만 바꾸면 그
+            # attempt 안에서는 "바뀜"이 다시 감지되지 않아(이전 attempt 가 이미 그 값으로
+            # 바꿔놔서) 충돌이 멈춘 것처럼 보인다(이 테스트 작성 중 실측).
+            $script:conflictCounter = 0
+            { Enable-MarketplaceAutoUpdate -SettingsPath $settingsPath -MarketplaceName 'wildeconforce-packs' -UserOptedIn $true -MaxRetries 2 -TestHookAfterRead {
+                $script:conflictCounter++
+                Set-Utf8NoBomFile -Path $settingsPath -Content "{""extraKnownMarketplaces"":{""wildeconforce-packs"":{""source"":{""source"":""directory"",""path"":""C:\\changed-$script:conflictCounter""}}}}"
+            } } | Should Throw
+        } finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It '동시 변경이 단 한 번만 일어나면(그 뒤로는 조용함) 재시도 끝에 성공' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) "ask-mp-conflict-once-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        try {
+            $settingsPath = Join-Path $dir 'settings.json'
+            Set-Utf8NoBomFile -Path $settingsPath -Content '{"extraKnownMarketplaces":{"wildeconforce-packs":{"source":{"source":"directory","path":"C:\\x"}}}}'
+            $script:hookCalls = 0
+            # 1차 시도의 "읽은 뒤"에만 파일을 바꿔 1번의 충돌을 재현하고, 2차 시도부터는
+            # 조용함(= 그 사이 아무도 더 안 건드림)을 흉내낸다.
+            Enable-MarketplaceAutoUpdate -SettingsPath $settingsPath -MarketplaceName 'wildeconforce-packs' -UserOptedIn $true -MaxRetries 3 -TestHookAfterRead {
+                $script:hookCalls++
+                if ($script:hookCalls -eq 1) {
+                    Set-Utf8NoBomFile -Path $settingsPath -Content '{"extraKnownMarketplaces":{"wildeconforce-packs":{"source":{"source":"directory","path":"C:\\changed-once"}}}}'
+                }
+            }
+            $script:hookCalls | Should Be 2
+            $result = [IO.File]::ReadAllText($settingsPath) | ConvertFrom-Json
             $result.extraKnownMarketplaces.'wildeconforce-packs'.autoUpdate | Should Be $true
         } finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
     }

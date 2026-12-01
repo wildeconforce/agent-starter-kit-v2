@@ -113,6 +113,21 @@ Describe '08-workspace.ps1 — 작업 폴더 생성(바탕화면 아님, 4-5 수
         ($settings.permissions.deny -join ' ') | Should Match '\.ssh'
     }
 
+    It '.claude/settings.json 의 deny 가 실행기 폴더(AgentStarterKit)도 막음(2차 보안점검 8.3 수정)' {
+        $settings = Get-Content (Join-Path $askHome '내-에이전트\.claude\settings.json') -Raw | ConvertFrom-Json
+        ($settings.permissions.deny -join ' ') | Should Match 'AgentStarterKit'
+    }
+
+    It 'starter-CLAUDE.md 에 키 출력 금지 규칙과 정확히 두 가지 예외(비상정지/팩 설치삭제)가 있고, "다시 켜줘"는 빠져 있음(3.2/4.1 수정)' {
+        $claudeMd = Join-Path $askHome '내-에이전트\CLAUDE.md'
+        $content = Get-Content $claudeMd -Raw
+        $content | Should Match 'API 키'
+        $content | Should Match 'ask-stop\.cmd'
+        $content | Should Match 'claude plugin install'
+        $content | Should Match 'claude plugin uninstall'
+        $content | Should Match '다시 켜줘.{0,20}이 예외에 없습니다'
+    }
+
     It '사용자가 CLAUDE.md 를 고친 뒤 재실행해도 덮어쓰지 않음(건너뜀)' {
         $claudeMd = Join-Path $askHome '내-에이전트\CLAUDE.md'
         Set-Content -Path $claudeMd -Value '내가 직접 수정한 내용' -Encoding utf8
@@ -261,13 +276,107 @@ Describe '09-launcher-autostart.ps1 — 비상 정지(STOP) 플래그' {
             Set-Content -Path $launcherPath -Value "@echo off`r`necho old version, no stop check`r`n" -Encoding ascii
             $out = & powershell -NoProfile -File (Join-Path $stepsDir '09-launcher-autostart.ps1') -AskHome $askHome 2>&1
             ($out -join "`n") | Should Not Match '이미 준비됨'
-            (Get-Content $launcherPath -Raw) | Should Match 'ASK_STOP_CHECK_V1'
+            (Get-Content $launcherPath -Raw) | Should Match 'ASK_STOP_CHECK_V2_WATCHER'
         }
     } finally {
         $env:Path = $oldPath
         Remove-Item $askHome -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item $asciiLogDir -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+
+Describe '09-launcher-autostart.ps1 — 2차 보안점검 8.1 수정: STOP 이 "지금 도는" 세션도 끝냄(실시간 감시)' {
+    It '장시간 실행되는 가짜 claude 를 띄운 뒤 STOP 을 만들면 taskkill 로 즉시 끝남(다음 로그인까지 안 기다림)' {
+        $askHome = Join-Path $scratchRoot ("stopwatch-$([Guid]::NewGuid().ToString('N'))")
+        New-Item -ItemType Directory -Force -Path $askHome | Out-Null
+        $asciiLogDir = Join-Path $env:TEMP "agentkit-v2-pester-stopwatch-$([Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Force -Path $asciiLogDir | Out-Null
+        $fakeBinDir = Join-Path $askHome 'fakebin'
+        New-Item -ItemType Directory -Force -Path $fakeBinDir | Out-Null
+        $fakeClaudeCmd = Join-Path $fakeBinDir 'claude.cmd'
+        $tickLog = Join-Path $asciiLogDir 'ticklog.txt'
+        # 가짜 claude: 1초마다 tick 을 60번까지 적는 "장시간 대화형 세션" 흉내(ping 을 타이머로 씀).
+        $fakeContent = (@(
+            '@echo off'
+            'setlocal enabledelayedexpansion'
+            'set /a i=0'
+            ':loop'
+            'set /a i=i+1'
+            "echo tick %i% >> ""$tickLog"""
+            'ping -n 2 127.0.0.1 >nul'
+            'if %i% lss 60 goto loop'
+        ) -join "`r`n") + "`r`n"
+        Set-Content -Path $fakeClaudeCmd -Value $fakeContent -Encoding ascii
+
+        $oldPath = $env:Path
+        try {
+            $env:Path = "$fakeBinDir;$oldPath"
+            & powershell -NoProfile -File (Join-Path $stepsDir '09-launcher-autostart.ps1') -AskHome $askHome 2>&1 | Out-Null
+            $launcherDir = Join-Path $askHome 'AppData\Local\AgentStarterKit'
+            $launcherPath = Join-Path $launcherDir 'start-agent.cmd'
+            $stopFlagPath = Join-Path $launcherDir 'STOP'
+
+            # 실행기는 claude(가짜)가 끝날 때까지 안 돌아오므로 백그라운드로 띄운다
+            # (실사용에서도 시작프로그램이 실행기를 띄우고, 이 PowerShell 창은 그 뒤로 claude
+            # 세션이 끝날 때까지 떠 있는 것과 같은 모양).
+            $job = Start-Job -ScriptBlock { param($p) & $p } -ArgumentList $launcherPath
+
+            Start-Sleep -Seconds 3
+            $beforeCount = if (Test-Path $tickLog) { @(Get-Content $tickLog | Where-Object { $_ }).Count } else { 0 }
+            $beforeCount | Should BeGreaterThan 0   # claude(가짜)가 실제로 돌고 있었다는 확인
+
+            New-Item -ItemType File -Path $stopFlagPath -Force | Out-Null   # "비상 정지" 신호
+
+            # watch.ps1 은 STOP 을 최대 4초 간격으로 확인하므로(Start-Sleep -Seconds 4), 감지해서
+            # 실제로 taskkill 할 때까지 그 정도 지연은 정상이다 — 그래서 "STOP 직전" 과 비교하지
+            # 않고, "Job(= 실행기 전체)이 실제로 끝난 뒤"의 tick 수가 "그 뒤로도 더 늘지 않는지"
+            # 로 종료를 확인한다(지연 자체는 버그가 아니라 설계된 polling 간격).
+            $doneJob = $job | Wait-Job -Timeout 20
+            $doneJob | Should Not Be $null   # 타임아웃 없이 실제로 끝남 (= 실행기가 멈춰섬)
+            $job.State | Should Be 'Completed'
+            $afterJobCount = @(Get-Content $tickLog | Where-Object { $_ }).Count
+            Start-Sleep -Seconds 3   # 혹시 안 죽었으면 이 사이에 tick 이 계속 늘어날 것
+            $afterSleepCount = @(Get-Content $tickLog | Where-Object { $_ }).Count
+            $afterSleepCount | Should Be $afterJobCount   # 작업 완료 이후로는 더 늘지 않음 = 실제로 종료됨
+
+            Remove-Job $job -Force -ErrorAction SilentlyContinue
+        } finally {
+            $env:Path = $oldPath
+            Remove-Item $askHome -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item $asciiLogDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+Describe '09-launcher-autostart.ps1 — 2차 보안점검 8.2/8.3 수정: ask-stop.cmd(고정 경로) + 데스크톱 재개 파일' {
+    $askHome = New-ScratchAskHome
+    & powershell -NoProfile -File (Join-Path $stepsDir '09-launcher-autostart.ps1') -AskHome $askHome 2>&1 | Out-Null
+    $launcherDir = Join-Path $askHome 'AppData\Local\AgentStarterKit'
+    $askStopCmdPath = Join-Path $launcherDir 'ask-stop.cmd'
+    $stopFlagPath = Join-Path $launcherDir 'STOP'
+    $desktopResumeShortcut = Join-Path $askHome 'Desktop\에이전트 다시 켜기.cmd'
+
+    It 'ask-stop.cmd 가 실행기 폴더(작업 폴더 밖)에 생성됨' {
+        $askStopCmdPath | Should Exist
+    }
+    It 'ask-stop.cmd 를 실행하면 STOP 파일이 생기고 STOP_OK 를 찍고 종료코드 0' {
+        Remove-Item $stopFlagPath -Force -ErrorAction SilentlyContinue
+        $out = & $askStopCmdPath '테스트 정지'
+        $exitCode = $LASTEXITCODE
+        $exitCode | Should Be 0
+        ($out -join "`n") | Should Match 'STOP_OK'
+        $stopFlagPath | Should Exist
+        (Get-Content $stopFlagPath -Raw) | Should Match 'STOP'
+    }
+    It '데스크톱 "에이전트 다시 켜기.cmd" 가 생성되고, STOP 삭제 + 실행기 시작을 담고 있음(사람만 누르는 재개)' {
+        $desktopResumeShortcut | Should Exist
+        $content = Get-Content $desktopResumeShortcut -Raw
+        $content | Should Match ([regex]::Escape($stopFlagPath))
+        $content | Should Match 'del '
+        $content | Should Match ([regex]::Escape((Join-Path $launcherDir 'start-agent.cmd')))
+    }
+
+    Remove-Item $askHome -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Describe 'install.ps1 -StepsOnly — GUI 가 페이지별로 일부 단계만 돌릴 때 쓰는 필터' {
